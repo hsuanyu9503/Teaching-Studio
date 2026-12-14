@@ -1,0 +1,754 @@
+// 教材編輯畫面：PDF/空白頁 + 書寫。
+// 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
+// 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
+import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly } from '../ink/stroke.js';
+import { seeZ } from '../lib/ids.js';
+import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
+import * as store from '../lib/store.js';
+import { paintRuling, clearThumbCache } from './pagepaint.js';
+import { createSidebar } from './sidebar.js';
+import { confirmDialog, toast } from '../ui/dialog.js';
+import { ICONS } from '../ui/icons.js';
+
+const LAYER = store.LAYER_TEMPLATE;
+const PREF_KEY = 'ts-prefs-v1';
+
+function loadPrefs() {
+  try { return { pencilOnly: true, side: false, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { pencilOnly: true, side: false }; }
+}
+function savePrefs(p) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* ignore */ } }
+
+const TEMPLATE = `
+<div id="board"><canvas id="scene"></canvas><canvas id="live"></canvas></div>
+<div id="bar" role="toolbar" aria-label="書寫工具">
+  <button id="b-home" aria-label="回到教材庫" title="教材庫">${ICONS.home}</button>
+  <button id="b-side" aria-label="頁面縮圖" title="頁面縮圖">${ICONS.pages}</button>
+  <span class="sep"></span>
+  <button id="t-pen" data-tool="pen" aria-label="原子筆 (P)" title="原子筆">${ICONS.pen}</button>
+  <button id="t-hl" data-tool="hl" aria-label="螢光筆 (H)" title="螢光筆">${ICONS.hl}</button>
+  <button id="t-eraser" data-tool="eraser" aria-label="橡皮擦 (E)" title="橡皮擦">${ICONS.eraser}</button>
+  <button id="t-lasso" data-tool="lasso" aria-label="套索選取 (L)" title="套索選取">${ICONS.lasso}</button>
+  <span class="sep"></span>
+  <div id="vary"></div>
+  <span class="sep"></span>
+  <button id="undo" aria-label="復原" title="復原 (⌘Z)">${ICONS.undo}</button>
+  <button id="redo" aria-label="重做" title="重做 (⇧⌘Z)">${ICONS.redo}</button>
+  <button id="more" aria-label="設定" title="設定">${ICONS.more}</button>
+</div>
+<aside id="side" hidden aria-label="頁面">
+  <div id="thumbs" role="list"></div>
+  <div id="side-act">
+    <button id="p-add" title="在這頁後面插入空白頁" aria-label="插入空白頁">${ICONS.addPage}</button>
+    <button id="p-up" title="往前移" aria-label="頁面往前移">${ICONS.up}</button>
+    <button id="p-down" title="往後移" aria-label="頁面往後移">${ICONS.down}</button>
+    <button id="p-del" title="刪除這頁" aria-label="刪除頁面">${ICONS.trash}</button>
+  </div>
+</aside>
+<div id="nav">
+  <button id="pg-prev" aria-label="上一頁">${ICONS.prev}</button>
+  <span id="pg-num" aria-live="polite"></span>
+  <button id="pg-next" aria-label="下一頁">${ICONS.next}</button>
+</div>
+<div id="selbar"><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
+<button id="zoom" aria-label="重設縮放">100%</button>
+<div id="panel" role="dialog" aria-label="設定">
+  <h2>設定</h2>
+  <div class="row"><label for="o-pencil">只用 Apple Pencil 書寫<small>開啟時手指只負責拖動、縮放與翻頁，手掌碰到螢幕也不會畫出線</small></label><input type="checkbox" id="o-pencil"></div>
+  <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
+  <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
+  <p id="note">PDF 原檔不會被修改，筆跡存在獨立圖層。資料只存在這台裝置的瀏覽器裡。</p>
+</div>`;
+
+/**
+ * 開啟一份教材。回傳關閉函式。
+ * @param {HTMLElement} root
+ * @param {string} materialId
+ * @param {{onExit:()=>void}} hooks
+ */
+export async function openEditor(root, materialId, hooks) {
+  const m = await store.getMaterial(materialId);
+  if (!m) throw new Error('找不到這份教材');
+  const inkMap = await store.loadInk(m.id, LAYER);
+  for (const arr of inkMap.values()) for (const s of arr) seeZ(s.z);
+
+  root.innerHTML = TEMPLATE;
+  root.className = 'editor';
+  const $ = (id) => root.querySelector('#' + id);
+  const ac = new AbortController();
+  const sig = { signal: ac.signal };
+  const on = (t, ev, fn, opts) => t.addEventListener(ev, fn, { ...sig, ...(opts || {}) });
+
+  const board = $('board');
+  const scene = $('scene'), live = $('live');
+  const sctx = scene.getContext('2d');
+  const lctx = live.getContext('2d', { desynchronized: true }) || live.getContext('2d');
+  const bar = $('bar'), side = $('side');
+
+  const prefs = loadPrefs();
+  let pageIdx = Math.max(0, m.pages.findIndex((p) => p.id === m.lastPageId));
+  let page = m.pages[pageIdx];
+  let strokes = [];
+  const stacks = new Map(); // pageId -> {u:[], r:[]}
+  let W = 0, H = 0, dpr = 1;
+  const view = { x: 0, y: 0, k: 1 };
+  let swipeDx = 0; // 翻頁滑動中的水平位移（螢幕像素）
+  let anim = null;
+  let tool = 'pen';
+  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' } };
+  let sel = null; // {ids:Set, box}
+  let hidden = new Set();
+  let sceneDirty = true, liveDirty = true;
+  let closed = false;
+
+  const stack = () => { let s = stacks.get(page.id); if (!s) stacks.set(page.id, (s = { u: [], r: [] })); return s; };
+  function bindPage() {
+    let a = inkMap.get(page.id);
+    if (!a) inkMap.set(page.id, (a = []));
+    strokes = a;
+  }
+  function setStrokes(a) { strokes = a; inkMap.set(page.id, a); }
+  bindPage();
+
+  // ---------- ops (undo/redo)：每一頁各自一組 ----------
+  function sortZ() { strokes.sort((a, b) => a.z - b.z); }
+  function removeIds(ids) { setStrokes(strokes.filter((s) => !ids.has(s.id))); }
+  function apply(op, back) {
+    const rm = back ? op.add : op.rm, add = back ? op.rm : op.add;
+    removeIds(new Set(rm.map((s) => s.id))); strokes.push(...add); sortZ();
+  }
+  function commit(op, already) {
+    if (!op.rm.length && !op.add.length) return;
+    if (!already) apply(op, false);
+    const s = stack();
+    s.u.push(op); if (s.u.length > 300) s.u.shift(); s.r = [];
+    changed();
+  }
+  function undo() { clearSel(); const s = stack(); const op = s.u.pop(); if (!op) return; apply(op, true); s.r.push(op); changed(); }
+  function redo() { clearSel(); const s = stack(); const op = s.r.pop(); if (!op) return; apply(op, false); s.u.push(op); changed(); }
+  function changed() { sceneDirty = true; liveDirty = true; ui(); markDirty(page.id); sidebar.invalidate(page.id); }
+
+  // ---------- persistence ----------
+  const dirty = new Set();
+  let saveT = 0, coverDirty = false;
+  function markDirty(pid) {
+    dirty.add(pid);
+    if (m.pages[0]?.id === pid) coverDirty = true;
+    clearTimeout(saveT); saveT = setTimeout(flush, 400);
+  }
+  let saving = Promise.resolve();
+  function flush() {
+    clearTimeout(saveT);
+    if (!dirty.size) return saving;
+    const ids = [...dirty]; dirty.clear();
+    saving = saving.then(async () => {
+      try {
+        for (const pid of ids) {
+          if (!m.pages.some((p) => p.id === pid)) continue;
+          await store.saveInk(m.id, LAYER, pid, (inkMap.get(pid) || []).map(toData));
+        }
+        if (coverDirty) m.cover = null;
+        await store.saveMaterial(m);
+      } catch (e) {
+        console.error(e);
+        toast('儲存失敗：' + (e?.message || e) + '。裝置空間可能不足。', 6000);
+        for (const pid of ids) dirty.add(pid);
+      }
+    });
+    return saving;
+  }
+  let metaT = 0, metaPending = false;
+  function saveMeta(touch) {
+    clearTimeout(metaT);
+    metaPending = true;
+    metaT = setTimeout(() => flushMeta(touch), touch ? 0 : 300);
+  }
+  function flushMeta(touch = false) {
+    clearTimeout(metaT);
+    if (!metaPending) return;
+    metaPending = false;
+    saving = saving.then(() => store.saveMaterial(m, touch)).catch(console.error);
+  }
+
+  // ---------- 版面與視角 ----------
+  function area() {
+    const br = bar.getBoundingClientRect();
+    const L = side.hidden ? 0 : side.getBoundingClientRect().right;
+    const T = br.bottom + 10, B = H - 62;
+    return { L: L + 14, T, R: W - 14, B };
+  }
+  function fitView(pg) {
+    const a = area();
+    const aw = Math.max(50, a.R - a.L), ah = Math.max(50, a.B - a.T);
+    const k = Math.min(aw / pg.w, ah / pg.h);
+    return { k, x: a.L + (aw - pg.w * k) / 2, y: a.T + (ah - pg.h * k) / 2 };
+  }
+  const fitK = () => fitView(page).k;
+  const atFit = () => view.k <= fitK() * 1.02;
+  function resize() {
+    W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelRatio || 1, 3);
+    for (const c of [scene, live]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
+    side.style.top = Math.round(bar.getBoundingClientRect().bottom + 8) + 'px';
+    sceneDirty = liveDirty = true; placeSel();
+  }
+  function fit() { anim = null; swipeDx = 0; Object.assign(view, fitView(page)); viewChanged(); }
+  function viewChanged() {
+    sceneDirty = liveDirty = true;
+    $('zoom').textContent = Math.round(view.k / fitK() * 100) + '%';
+    placeSel();
+    scheduleTile();
+  }
+  const toWorld = (cx, cy) => [(cx - view.x) / view.k, (cy - view.y) / view.k];
+  function setT(ctx) { ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y); }
+  function zoomAt(cx, cy, k) { k = Math.max(fitK() * .5, Math.min(fitK() * 10, k)); const [wx, wy] = toWorld(cx, cy); view.k = k; view.x = cx - wx * k; view.y = cy - wy * k; viewChanged(); }
+
+  /** 放開手指後：縮太小就回到整頁，否則把頁面拉回可視範圍 */
+  function settleTarget() {
+    const f = fitView(page);
+    if (view.k <= f.k * 1.02) return f;
+    const a = area(), aw = a.R - a.L, ah = a.B - a.T;
+    const pw = page.w * view.k, ph = page.h * view.k;
+    const t = { k: view.k, x: view.x, y: view.y };
+    t.x = pw <= aw ? a.L + (aw - pw) / 2 : Math.min(a.L, Math.max(a.R - pw, view.x));
+    t.y = ph <= ah ? a.T + (ah - ph) / 2 : Math.min(a.T, Math.max(a.B - ph, view.y));
+    return t;
+  }
+  function animateView(to, dur = 200, done) {
+    const from = { ...view, dx: swipeDx };
+    const target = { dx: 0, ...to };
+    if (Math.abs(from.x - target.x) < .5 && Math.abs(from.y - target.y) < .5 && Math.abs(from.k - target.k) < 1e-4 && Math.abs(from.dx - target.dx) < .5) {
+      Object.assign(view, { x: target.x, y: target.y, k: target.k }); swipeDx = target.dx; viewChanged(); done?.(); return;
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) dur = 0;
+    anim = { from, to: target, t0: performance.now(), dur, done };
+  }
+  function stepAnim(now) {
+    const a = anim; let t = a.dur ? Math.min(1, (now - a.t0) / a.dur) : 1;
+    const e = 1 - Math.pow(1 - t, 3);
+    view.x = a.from.x + (a.to.x - a.from.x) * e;
+    view.y = a.from.y + (a.to.y - a.from.y) * e;
+    view.k = a.from.k + (a.to.k - a.from.k) * e;
+    swipeDx = a.from.dx + (a.to.dx - a.from.dx) * e;
+    viewChanged();
+    if (t >= 1) { anim = null; a.done?.(); }
+  }
+  function finishAnim() { if (anim) { anim.t0 = -1e9; stepAnim(performance.now()); } }
+
+  // ---------- PDF 底圖：整頁基礎圖 + 放大時的清晰區塊 ----------
+  const bases = new Map(); // pageId -> {canvas, rect, dpw, job, jobDpw}
+  function baseDpw(pg) {
+    const k = fitView(pg).k * dpr;
+    return Math.min(k, Math.sqrt(MAX_AREA / (pg.w * pg.h)));
+  }
+  function ensureBase(pg) {
+    if (pg.type !== 'pdf') return;
+    const want = baseDpw(pg);
+    let b = bases.get(pg.id);
+    if (b) { bases.delete(pg.id); bases.set(pg.id, b); } // LRU
+    if (b && ((b.canvas && Math.abs(b.dpw / want - 1) < .12) || (b.job && Math.abs(b.jobDpw / want - 1) < .12))) return;
+    if (!b) { b = { canvas: null, rect: null, dpw: 0, job: null, jobDpw: 0 }; bases.set(pg.id, b); }
+    cancelRender(b.job);
+    const job = renderPdf(pg, want);
+    b.job = job; b.jobDpw = want;
+    job.promise.then((c) => {
+      if (closed || b.job !== job) { freeCanvas(c); return; }
+      freeCanvas(b.canvas);
+      b.canvas = c; b.rect = job.rect; b.dpw = want; b.job = null;
+      sceneDirty = true;
+    }).catch((e) => {
+      if (b.job === job) b.job = null;
+      if (!job.cancelled) { console.warn('pdf render', e); toast('這一頁的 PDF 無法顯示：' + (e?.message || e), 5000); }
+    });
+    // 只留最近 4 頁的基礎圖（目前頁、前後頁），iPad 的 canvas 總記憶體有限
+    while (bases.size > 4) {
+      const [id, old] = bases.entries().next().value;
+      if (id === page.id) { bases.delete(id); bases.set(id, old); continue; }
+      cancelRender(old.job); freeCanvas(old.canvas); bases.delete(id);
+    }
+  }
+  function preloadNeighbors() {
+    for (const d of [1, -1, 2]) { const pg = m.pages[pageIdx + d]; if (pg) ensureBase(pg); }
+  }
+
+  let tile = null, tileJob = null, tileT = 0;
+  function scheduleTile() {
+    clearTimeout(tileT);
+    tileT = setTimeout(requestTile, 160);
+  }
+  function requestTile() {
+    if (closed || page.type !== 'pdf' || anim || swipeDx || touches.size) return;
+    const dpw = view.k * dpr;
+    const b = bases.get(page.id);
+    if (!b || dpw <= (b.dpw || baseDpw(page)) * 1.05) {
+      if (tile) { freeCanvas(tile.canvas); tile = null; sceneDirty = true; }
+      return;
+    }
+    const [x0, y0] = toWorld(0, 0), [x1, y1] = toWorld(W, H);
+    const mx = (x1 - x0) * .12, my = (y1 - y0) * .12;
+    let r = [Math.max(0, x0 - mx), Math.max(0, y0 - my), Math.min(page.w, x1 + mx), Math.min(page.h, y1 + my)];
+    if (r[2] <= r[0] || r[3] <= r[1]) return;
+    // 超過 canvas 上限時縮小邊界
+    const area = (r[2] - r[0]) * (r[3] - r[1]) * dpw * dpw;
+    if (area > MAX_AREA) r = [Math.max(0, x0), Math.max(0, y0), Math.min(page.w, x1), Math.min(page.h, y1)];
+    if (tile && tile.pageId === page.id && Math.abs(tile.dpw / dpw - 1) < .02 &&
+      tile.rect[0] <= Math.max(0, x0) && tile.rect[1] <= Math.max(0, y0) && tile.rect[2] >= Math.min(page.w, x1) && tile.rect[3] >= Math.min(page.h, y1)) return;
+    cancelRender(tileJob);
+    const pg = page;
+    const job = tileJob = renderPdf(pg, dpw, r);
+    job.promise.then((c) => {
+      if (closed || tileJob !== job || pg !== page) { freeCanvas(c); return; }
+      if (tile) freeCanvas(tile.canvas);
+      tile = { pageId: pg.id, dpw, rect: job.rect, canvas: c };
+      tileJob = null; sceneDirty = true;
+    }).catch(() => { /* 被取消 */ });
+  }
+
+  // ---------- render ----------
+  function drawPage(c, pg, ink, v, isCur) {
+    c.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
+    c.save(); c.shadowColor = 'rgba(0,0,0,.18)'; c.shadowBlur = 18 * dpr; c.shadowOffsetY = 3 * dpr; c.fillStyle = '#fff'; c.fillRect(0, 0, pg.w, pg.h); c.restore();
+    c.save();
+    c.beginPath(); c.rect(0, 0, pg.w, pg.h); c.clip();
+    paintRuling(c, pg);
+    if (pg.type === 'pdf') {
+      const b = bases.get(pg.id);
+      if (b?.canvas) { const r = b.rect; c.drawImage(b.canvas, r[0], r[1], r[2] - r[0], r[3] - r[1]); }
+      if (isCur && tile && tile.pageId === pg.id) { const r = tile.rect; c.drawImage(tile.canvas, r[0], r[1], r[2] - r[0], r[3] - r[1]); }
+    }
+    if (ink.length) {
+      if (isCur) {
+        const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
+        paintLayer(c, ink, (s) => { geom(s); const b = s.box; return !hidden.has(s.id) && b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; });
+      } else paintLayer(c, ink);
+    }
+    c.restore();
+  }
+  function drawScene() {
+    const c = sctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, scene.width, scene.height);
+    drawPage(c, page, strokes, { x: view.x + swipeDx, y: view.y, k: view.k }, true);
+    if (swipeDx) {
+      const nb = m.pages[pageIdx + (swipeDx < 0 ? 1 : -1)];
+      if (nb) {
+        const f = fitView(nb);
+        drawPage(c, nb, inkMap.get(nb.id) || [], { x: f.x + swipeDx + (swipeDx < 0 ? W : -W), y: f.y, k: f.k }, false);
+      }
+    }
+  }
+  let drawing = null; // {pid, st, pts, pred}
+  let erasing = null; // {pid, last:[x,y], op}
+  let lasso = null; // {pid, poly}
+  let moving = null; // {pid, from:[x,y], dx, dy}
+  let hover = null; // [x,y] eraser preview
+  function drawLive() {
+    const c = lctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, live.width, live.height); setT(c);
+    if (drawing) {
+      c.save(); c.beginPath(); c.rect(0, 0, page.w, page.h); c.clip();
+      paintLive(c, drawing.st, drawing.pts.concat(drawing.pred));
+      c.restore();
+    }
+    if (sel && moving) { c.save(); c.translate(moving.dx, moving.dy); for (const s of strokes) if (sel.ids.has(s.id)) paint(c, s, true); c.restore(); }
+    if (sel) {
+      const b = sel.box, dx = moving ? moving.dx : 0, dy = moving ? moving.dy : 0;
+      c.save(); c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = '#ff2e7e';
+      c.strokeRect(b[0] + dx, b[1] + dy, b[2] - b[0], b[3] - b[1]); c.restore();
+    }
+    if (lasso && lasso.poly.length > 1) {
+      c.save(); c.beginPath(); lasso.poly.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]));
+      c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = '#ff2e7e'; c.stroke();
+      c.fillStyle = 'rgba(255,46,126,.06)'; c.fill(); c.restore();
+    }
+    const e = erasing ? erasing.last : hover;
+    if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
+  }
+  function frame(now) {
+    if (closed) return;
+    if (anim) stepAnim(now);
+    if (sceneDirty) { sceneDirty = false; drawScene(); }
+    if (liveDirty) { liveDirty = false; drawLive(); }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- eraser ----------
+  function eraseSeg(a, b) {
+    const r = SIZES.eraser[cur.eraser.s], op = erasing.op; let hit = false;
+    const sx0 = Math.min(a[0], b[0]) - r, sy0 = Math.min(a[1], b[1]) - r, sx1 = Math.max(a[0], b[0]) + r, sy1 = Math.max(a[1], b[1]) + r;
+    for (const st of strokes.slice()) {
+      geom(st); const bx = st.box; if (bx[2] < sx0 || bx[0] > sx1 || bx[3] < sy0 || bx[1] > sy1) continue;
+      const p = st.p, n = p.length / 3, rr = r + st.s / 2;
+      if (cur.eraser.mode === 'whole') {
+        let h = false;
+        if (n === 1) h = ptSeg(p[0], p[1], a[0], a[1], b[0], b[1]) <= rr;
+        else for (let i = 0; i < n - 1 && !h; i++) h = segSeg([p[i * 3], p[i * 3 + 1]], [p[i * 3 + 3], p[i * 3 + 4]], a, b) <= rr;
+        if (h) { drop(st, op); hit = true; }
+      } else {
+        const gone = new Array(n).fill(false), cut = new Array(n).fill(false); let any = false;
+        for (let i = 0; i < n; i++) if (ptSeg(p[i * 3], p[i * 3 + 1], a[0], a[1], b[0], b[1]) <= rr) { gone[i] = true; any = true; }
+        for (let i = 0; i < n - 1; i++) if (!gone[i] && !gone[i + 1] && segSeg([p[i * 3], p[i * 3 + 1]], [p[i * 3 + 3], p[i * 3 + 4]], a, b) <= rr) { cut[i] = true; any = true; }
+        if (!any) continue;
+        drop(st, op); hit = true;
+        let run = [], k = 0;
+        const flush = () => { if (run.length >= 6) { const s = mk(st.t, st.c, st.s, run, st.z + (++k) * 1e-3); strokes.push(s); op.add.push(s); } run = []; };
+        for (let i = 0; i < n; i++) { if (gone[i]) { flush(); continue; } run.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); if (cut[i]) flush(); }
+        flush();
+      }
+    }
+    if (hit) { sortZ(); sceneDirty = true; }
+  }
+  function drop(st, op) { strokes.splice(strokes.indexOf(st), 1); const j = op.add.indexOf(st); if (j >= 0) op.add.splice(j, 1); else op.rm.push(st); }
+
+  // ---------- selection ----------
+  function selBox() { let b = [1e9, 1e9, -1e9, -1e9]; for (const s of strokes) if (sel.ids.has(s.id)) { geom(s); const x = s.box; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; } return b; }
+  function setSel(ids) { sel = ids.size ? { ids, box: null } : null; if (sel) sel.box = selBox(); liveDirty = true; placeSel(); }
+  function clearSel() { if (sel || moving) { sel = null; moving = null; hidden.clear(); sceneDirty = liveDirty = true; placeSel(); } }
+  function placeSel() {
+    const sb = $('selbar');
+    if (!sel || moving || swipeDx) { sb.style.display = 'none'; return; }
+    const b = sel.box, x = (b[0] + b[2]) / 2 * view.k + view.x, y = b[1] * view.k + view.y;
+    sb.style.display = 'flex'; const w = sb.offsetWidth, h = sb.offsetHeight;
+    sb.style.left = Math.max(8, Math.min(W - w - 8, x - w / 2)) + 'px';
+    const top = bar.getBoundingClientRect().bottom;
+    sb.style.top = (y - h - 10 < top ? b[3] * view.k + view.y + 10 : y - h - 10) + 'px';
+  }
+  function finishLasso() {
+    const poly = lasso.poly; lasso = null; liveDirty = true;
+    if (poly.length < 3) return;
+    const ids = new Set();
+    for (const s of strokes) {
+      const n = s.p.length / 3, step = Math.max(1, Math.floor(n / 24)); let tot = 0, inn = 0;
+      for (let i = 0; i < n; i += step) { tot++; if (inPoly(s.p[i * 3], s.p[i * 3 + 1], poly)) inn++; }
+      if (tot && inn / tot >= .5) ids.add(s.id);
+    }
+    setSel(ids);
+  }
+  function moved(st, dx, dy) { const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p }; }
+  function selStrokes() { return strokes.filter((s) => sel.ids.has(s.id)); }
+  $('s-del').onclick = () => { if (!sel) return; const rm = selStrokes(); clearSel(); commit({ rm, add: [] }); };
+  $('s-copy').onclick = () => { if (!sel) return; const add = selStrokes().map((s) => { const c = moved(s, 24, 24); return mk(c.t, c.c, c.s, c.p); }); commit({ rm: [], add }); setSel(new Set(add.map((s) => s.id))); };
+  function recolor(c) { const rm = selStrokes().filter((s) => s.t === 'pen'); if (!rm.length) return; const add = rm.map((s) => ({ ...toData(s), c })); commit({ rm, add }); sel.box = selBox(); liveDirty = true; }
+
+  // ---------- 換頁 ----------
+  function cancelInput() {
+    drawing = null; erasing = null; lasso = null; moving = null; hover = null;
+  }
+  function setPage(i) {
+    i = Math.max(0, Math.min(m.pages.length - 1, i));
+    flush();
+    clearSel(); cancelInput();
+    if (tile) { freeCanvas(tile.canvas); tile = null; }
+    cancelRender(tileJob); tileJob = null;
+    pageIdx = i; page = m.pages[i];
+    bindPage();
+    swipeDx = 0;
+    fit();
+    ensureBase(page); preloadNeighbors();
+    m.lastPageId = page.id; saveMeta(false);
+    sidebar.setCurrent(page.id);
+    ui();
+  }
+  /** 帶動畫翻頁：dir = 1 下一頁、-1 上一頁 */
+  function flip(dir) {
+    const to = pageIdx + dir;
+    if (to < 0 || to >= m.pages.length) { animateView(settleTarget(), 180); return; }
+    finishAnim();
+    clearSel();
+    const f = fitView(page);
+    animateView({ ...f, dx: -dir * W }, 220, () => setPage(to));
+  }
+  function goTo(id) {
+    const i = m.pages.findIndex((p) => p.id === id);
+    if (i >= 0 && i !== pageIdx) setPage(i);
+  }
+
+  // ---------- input ----------
+  const touches = new Map();
+  let gesture = null, tap = null, penActive = false;
+  function rel(e) { return [e.clientX, e.clientY]; }
+  function canDraw(e) { return e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && !prefs.pencilOnly); }
+  function addPts(e) {
+    const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    const evs = list.length ? list : [e];
+    for (const ev of evs) {
+      const [x, y] = toWorld(ev.clientX, ev.clientY); const pr = ev.pressure || .5;
+      const l = drawing.pts[drawing.pts.length - 1]; if (l && Math.abs(l[0] - x) < .05 && Math.abs(l[1] - y) < .05) continue;
+      drawing.pts.push([+x.toFixed(2), +y.toFixed(2), +pr.toFixed(2)]);
+    }
+    const pred = (e.getPredictedEvents && e.getPredictedEvents()) || [];
+    drawing.pred = pred.slice(0, 2).map((ev) => { const [x, y] = toWorld(ev.clientX, ev.clientY); return [x, y, ev.pressure || .5]; });
+  }
+  on(board, 'pointerdown', (e) => {
+    closePanel();
+    if (e.pointerType === 'mouse' && e.button !== 0) { startPan(e); return; }
+    if (canDraw(e)) {
+      if (e.pointerType === 'pen') { penActive = true; touches.clear(); gesture = null; tap = null; }
+      if (anim || swipeDx) { finishAnim(); if (swipeDx) { swipeDx = 0; sceneDirty = true; } }
+      board.setPointerCapture(e.pointerId);
+      const w = toWorld(...rel(e));
+      if (tool === 'pen' || tool === 'hl') {
+        clearSel();
+        const c = cur[tool]; drawing = { pid: e.pointerId, st: { t: tool, c: PALETTE[tool][c.c], s: SIZES[tool][c.s] }, pts: [], pred: [] }; addPts(e);
+      } else if (tool === 'eraser') {
+        erasing = { pid: e.pointerId, last: w, op: { rm: [], add: [] } }; eraseSeg(w, w);
+      } else if (tool === 'lasso') {
+        if (sel) { const b = sel.box; if (w[0] >= b[0] && w[0] <= b[2] && w[1] >= b[1] && w[1] <= b[3]) { moving = { pid: e.pointerId, from: w, dx: 0, dy: 0 }; hidden = new Set(sel.ids); sceneDirty = true; placeSel(); liveDirty = true; return; } clearSel(); }
+        lasso = { pid: e.pointerId, poly: [w] };
+      }
+      liveDirty = true; return;
+    }
+    if (e.pointerType === 'touch') {
+      if (penActive || drawing || erasing || lasso || moving) return; // palm rejection while Pencil is busy
+      if (anim) { anim = null; }
+      touches.set(e.pointerId, rel(e));
+      const now = performance.now();
+      if (touches.size === 1) tap = { t: now, n: 1, max: 1, start: new Map([[e.pointerId, rel(e)]]), moved: false };
+      else if (tap && now - tap.t < 250) { tap.n++; tap.max = Math.max(tap.max, touches.size); tap.start.set(e.pointerId, rel(e)); }
+      else tap = null;
+      beginGesture();
+    }
+  }, { passive: false });
+  function startPan(e) { board.setPointerCapture(e.pointerId); touches.set(e.pointerId, rel(e)); beginGesture(); }
+  function beginGesture() {
+    const pts = [...touches.values()];
+    if (!pts.length) { gesture = null; return; }
+    const c = center(pts);
+    // 單指、整頁大小時：左右滑動翻頁；其他情況：拖動與縮放
+    const prevMode = gesture?.mode;
+    const mode = pts.length === 1 && atFit() && prevMode !== 'pinch' ? 'swipe?' : (pts.length > 1 ? 'pinch' : 'pan');
+    if (mode !== 'swipe?' && swipeDx) { view.x += swipeDx; swipeDx = 0; }
+    gesture = { mode, c0: c, d0: pts.length > 1 ? dist(pts[0], pts[1]) : 0, x0: view.x, y0: view.y, k0: view.k, dx0: swipeDx, hist: [[performance.now(), c[0]]] };
+  }
+  const center = (p) => p.length > 1 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : p[0];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  on(board, 'pointermove', (e) => {
+    if (drawing && e.pointerId === drawing.pid) { addPts(e); liveDirty = true; return; }
+    if (erasing && e.pointerId === erasing.pid) {
+      const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || []; for (const ev of (list.length ? list : [e])) { const w = toWorld(ev.clientX, ev.clientY); eraseSeg(erasing.last, w); erasing.last = w; }
+      liveDirty = true; return;
+    }
+    if (lasso && e.pointerId === lasso.pid) { lasso.poly.push(toWorld(...rel(e))); liveDirty = true; return; }
+    if (moving && e.pointerId === moving.pid) { const w = toWorld(...rel(e)); moving.dx = w[0] - moving.from[0]; moving.dy = w[1] - moving.from[1]; liveDirty = true; return; }
+    if (touches.has(e.pointerId)) {
+      touches.set(e.pointerId, rel(e));
+      if (tap) { const s = tap.start.get(e.pointerId); if (s && dist(s, rel(e)) > 12) tap.moved = true; }
+      if (!gesture) return;
+      const pts = [...touches.values()], c = center(pts);
+      gesture.hist.push([performance.now(), c[0]]); if (gesture.hist.length > 6) gesture.hist.shift();
+      if (gesture.mode === 'swipe?') {
+        const ddx = c[0] - gesture.c0[0], ddy = c[1] - gesture.c0[1];
+        if (Math.hypot(ddx, ddy) > 10) gesture.mode = Math.abs(ddx) > Math.abs(ddy) ? 'swipe' : 'pan';
+      }
+      if (gesture.mode === 'swipe') {
+        let dx = gesture.dx0 + c[0] - gesture.c0[0];
+        const hasNb = m.pages[pageIdx + (dx < 0 ? 1 : -1)];
+        if (!hasNb) dx *= .3;
+        swipeDx = dx; sceneDirty = true; placeSel();
+        return;
+      }
+      if (pts.length > 1 && gesture.d0) {
+        const k = Math.max(fitK() * .5, Math.min(fitK() * 10, gesture.k0 * dist(pts[0], pts[1]) / gesture.d0));
+        const wx = (gesture.c0[0] - gesture.x0) / gesture.k0, wy = (gesture.c0[1] - gesture.y0) / gesture.k0; view.k = k; view.x = c[0] - wx * k; view.y = c[1] - wy * k;
+      } else if (gesture.mode !== 'swipe?') { view.x = gesture.x0 + c[0] - gesture.c0[0]; view.y = gesture.y0 + c[1] - gesture.c0[1]; }
+      viewChanged(); return;
+    }
+    if (tool === 'eraser' && (e.pointerType === 'pen' || e.pointerType === 'mouse')) { hover = toWorld(...rel(e)); liveDirty = true; }
+  }, { passive: false });
+  function endGesture(g) {
+    if (g?.mode === 'swipe') {
+      const h = g.hist, a = h[0], b = h[h.length - 1];
+      const vx = (b[1] - a[1]) / Math.max(1, b[0] - a[0]); // 最近幾次移動的水平速度 px/ms
+      const thr = W * .18;
+      if ((swipeDx < -thr || (vx < -.45 && swipeDx < -20)) && m.pages[pageIdx + 1]) { flip(1); return; }
+      if ((swipeDx > thr || (vx > .45 && swipeDx > 20)) && m.pages[pageIdx - 1]) { flip(-1); return; }
+    }
+    animateView(settleTarget(), 200);
+  }
+  function endPointer(e) {
+    if (drawing && e.pointerId === drawing.pid) {
+      addPts(e); const d = drawing; drawing = null;
+      if (d.pts.length) { const p = []; for (const q of d.pts) p.push(q[0], q[1], q[2]); commit({ rm: [], add: [mk(d.st.t, d.st.c, d.st.s, p)] }); }
+      liveDirty = true;
+    } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
+    else if (lasso && e.pointerId === lasso.pid) { finishLasso(); }
+    else if (moving && e.pointerId === moving.pid) {
+      const { dx, dy } = moving; moving = null; hidden.clear();
+      if (Math.abs(dx) > .5 || Math.abs(dy) > .5) { const rm = selStrokes(); commit({ rm, add: rm.map((s) => moved(s, dx, dy)) }); }
+      if (sel) sel.box = selBox(); sceneDirty = liveDirty = true; placeSel();
+    } else if (touches.has(e.pointerId)) {
+      touches.delete(e.pointerId);
+      const g = gesture;
+      if (!touches.size) {
+        if (tap && !tap.moved && performance.now() - tap.t < 320) { if (tap.max === 2) undo(); else if (tap.max === 3) redo(); }
+        tap = null;
+        gesture = null;
+        endGesture(g);
+      } else beginGesture();
+    }
+    if (e.pointerType === 'pen') penActive = false;
+  }
+  on(board, 'pointerup', endPointer);
+  on(board, 'pointercancel', endPointer);
+  on(board, 'pointerleave', () => { if (hover) { hover = null; liveDirty = true; } });
+  // stop iOS loupe, Scribble, page zoom and text selection on the board
+  for (const t of ['touchstart', 'touchmove']) on(board, t, (e) => e.preventDefault(), { passive: false });
+  let wheelT = 0;
+  on(board, 'wheel', (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, view.k * Math.exp(-e.deltaY * .01));
+    else { view.x -= e.deltaX; view.y -= e.deltaY; viewChanged(); }
+    clearTimeout(wheelT); wheelT = setTimeout(() => animateView(settleTarget(), 200), 250);
+  }, { passive: false });
+  on(window, 'keydown', (e) => {
+    if (e.target.closest?.('input,textarea,.dlg-wrap')) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { $('s-del').click(); return; }
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); flip(1); return; }
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); flip(-1); return; }
+    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    if (e.key === 'Escape') { clearSel(); closePanel(); }
+  });
+
+  // ---------- toolbar ----------
+  const vary = $('vary');
+  function setTool(t) { if (t !== 'lasso') clearSel(); tool = t; hover = null; liveDirty = true; ui(); }
+  root.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+  function ui() {
+    root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
+    let h = '';
+    if (tool === 'pen' || tool === 'hl' || tool === 'lasso') {
+      const pal = tool === 'lasso' ? 'pen' : tool, c = cur[pal];
+      h += PALETTE[pal].map((col, i) => `<button class="sw${tool !== 'lasso' && i === c.c ? ' on' : ''}" data-c="${i}" aria-label="顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('');
+    }
+    if (tool !== 'lasso') {
+      const c = cur[tool]; if (h) h += '<span class="sep"></span>';
+      h += [0, 1, 2].map((i) => `<button class="sz${i === c.s ? ' on' : ''}" data-s="${i}" aria-label="粗細 ${i + 1}"><i style="width:${[6, 10, 15][i]}px;height:${[6, 10, 15][i]}px"></i></button>`).join('');
+    }
+    if (tool === 'eraser') h += `<span class="sep"></span><div class="seg"><button data-m="whole" class="${cur.eraser.mode === 'whole' ? 'on' : ''}">整筆</button><button data-m="part" class="${cur.eraser.mode === 'part' ? 'on' : ''}">局部</button></div>`;
+    vary.innerHTML = h;
+    const s = stack();
+    $('undo').disabled = !s.u.length;
+    $('redo').disabled = !s.r.length;
+    $('pg-num').textContent = `${pageIdx + 1} / ${m.pages.length}`;
+    $('pg-prev').disabled = pageIdx === 0;
+    $('pg-next').disabled = pageIdx >= m.pages.length - 1;
+    $('b-side').classList.toggle('on', !side.hidden);
+    $('p-up').disabled = pageIdx === 0;
+    $('p-down').disabled = pageIdx >= m.pages.length - 1;
+    $('p-del').disabled = m.pages.length <= 1;
+    if ($('panel').classList.contains('open')) {
+      const kb = (JSON.stringify(strokes.map(toData)).length / 1024).toFixed(1);
+      $('stats').textContent = `${strokes.length} 筆畫 · 約 ${kb} KB`;
+      $('o-bg-row').hidden = page.type !== 'blank';
+      root.querySelectorAll('#o-bg button').forEach((b) => b.classList.toggle('on', b.dataset.v === page.bg));
+      $('o-pencil').checked = prefs.pencilOnly;
+    }
+  }
+  on(vary, 'click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c != null) { if (tool === 'lasso') { if (sel) recolor(PALETTE.pen[+b.dataset.c]); } else cur[tool].c = +b.dataset.c; }
+    if (b.dataset.s != null) cur[tool].s = +b.dataset.s;
+    if (b.dataset.m) cur.eraser.mode = b.dataset.m;
+    ui();
+  });
+  $('undo').onclick = undo;
+  $('redo').onclick = redo;
+  $('zoom').onclick = () => animateView(fitView(page), 200);
+  $('pg-prev').onclick = () => flip(-1);
+  $('pg-next').onclick = () => flip(1);
+  const panel = $('panel');
+  function closePanel() { panel.classList.remove('open'); }
+  $('more').onclick = () => { panel.classList.toggle('open'); ui(); };
+  $('o-pencil').onchange = (e) => { prefs.pencilOnly = e.target.checked; savePrefs(prefs); };
+  $('o-bg').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b || page.type !== 'blank') return;
+    page.bg = b.dataset.v; sceneDirty = true; ui(); saveMeta(true); sidebar.invalidate(page.id);
+    if (pageIdx === 0) coverDirty = true;
+  };
+  $('o-clear').onclick = () => { if (!strokes.length) return; clearSel(); commit({ rm: strokes.slice(), add: [] }); closePanel(); };
+  $('b-home').onclick = () => hooks.onExit();
+
+  // ---------- 頁面縮圖與頁面操作 ----------
+  const sidebar = createSidebar({
+    root: side, list: $('thumbs'),
+    pages: () => m.pages, ink: (id) => inkMap.get(id) || [], current: () => page.id,
+    go: goTo,
+    move: (from, to) => movePage(from, to),
+  });
+  function toggleSide(show = side.hidden) {
+    if (show) sidebar.show(); else sidebar.hide();
+    prefs.side = show; savePrefs(prefs);
+    // 側欄開關會改變可用寬度：整頁模式就重新置中，放大中則把頁面拉回可視範圍
+    const wasFit = atFit();
+    requestAnimationFrame(() => {
+      if (wasFit) fit(); else animateView(settleTarget(), 0);
+      ensureBase(page); ui();
+    });
+  }
+  $('b-side').onclick = () => toggleSide();
+  function afterPagesChanged() {
+    coverDirty = true;
+    saveMeta(true);
+    sidebar.render(); sidebar.setCurrent(page.id);
+    ui();
+  }
+  function movePage(from, to) {
+    if (from === to || to < 0 || to >= m.pages.length) return;
+    const [p] = m.pages.splice(from, 1);
+    m.pages.splice(to, 0, p);
+    pageIdx = m.pages.indexOf(page);
+    afterPagesChanged();
+  }
+  $('p-up').onclick = () => movePage(pageIdx, pageIdx - 1);
+  $('p-down').onclick = () => movePage(pageIdx, pageIdx + 1);
+  $('p-add').onclick = () => {
+    const np = store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid');
+    m.pages.splice(pageIdx + 1, 0, np);
+    afterPagesChanged();
+    flip(1);
+  };
+  $('p-del').onclick = async () => {
+    if (m.pages.length <= 1) { toast('至少要保留一頁'); return; }
+    const ok = await confirmDialog({ title: `刪除第 ${pageIdx + 1} 頁？`, body: page.type === 'pdf' ? '這一頁和它上面的筆跡會從這份備課檔移除。PDF 原檔不受影響。' : '這一頁和它上面的筆跡會被刪除。', ok: '刪除', danger: true });
+    if (!ok || closed) return;
+    const gone = page;
+    const i = pageIdx;
+    m.pages.splice(i, 1);
+    inkMap.delete(gone.id); stacks.delete(gone.id); dirty.delete(gone.id);
+    const b = bases.get(gone.id); if (b) { cancelRender(b.job); freeCanvas(b.canvas); bases.delete(gone.id); }
+    coverDirty = true;
+    saving = saving.then(() => store.deletePageData(m, gone.id)).catch(console.error);
+    page = m.pages[Math.min(i, m.pages.length - 1)];
+    pageIdx = m.pages.indexOf(page);
+    sidebar.render();
+    setPage(pageIdx);
+    toast('已刪除頁面');
+  };
+
+  // ---------- 生命週期 ----------
+  on(window, 'resize', () => { resize(); fit(); ensureBase(page); });
+  on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { flushMeta(); flush(); } });
+  on(window, 'pagehide', () => { flushMeta(); flush(); });
+
+  resize();
+  if (prefs.side) sidebar.show();
+  setPage(pageIdx);
+  requestAnimationFrame(frame);
+
+  return async function close() {
+    if (closed) return;
+    closed = true;
+    ac.abort();
+    clearTimeout(tileT);
+    flushMeta();
+    await flush();
+    if (coverDirty) { m.cover = null; await store.saveMaterial(m, false).catch(console.error); }
+    await saving;
+    for (const b of bases.values()) { cancelRender(b.job); freeCanvas(b.canvas); }
+    bases.clear();
+    cancelRender(tileJob); if (tile) freeCanvas(tile.canvas);
+    sidebar.destroy();
+    clearThumbCache();
+    freeCanvas(scene); freeCanvas(live);
+    root.innerHTML = '';
+    await closeAll();
+  };
+}
