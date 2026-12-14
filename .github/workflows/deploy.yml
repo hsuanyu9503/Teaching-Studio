@@ -2,7 +2,9 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    # claude/* 分支也部署，方便合併前在 iPad 上測試
+    # （需在 Settings → Environments → github-pages 允許這些分支）
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 permissions:
