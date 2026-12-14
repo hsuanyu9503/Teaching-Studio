@@ -54,11 +54,14 @@ const TEMPLATE = `
 <button id="zoom" aria-label="重設縮放">100%</button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
+  <button data-ring="color" aria-label="顏色"><b class="ring-color"></b></button>
+  <button data-ring="size" aria-label="粗細"><b class="ring-size"></b></button>
   <button data-ring="pen" aria-label="原子筆">${ICONS.pen}<i></i></button>
   <button data-ring="hl" aria-label="螢光筆">${ICONS.hl}<i></i></button>
   <button data-ring="eraser" aria-label="橡皮擦">${ICONS.eraser}</button>
   <button data-ring="lasso" aria-label="套索選取">${ICONS.lasso}</button>
   <button data-ring="undo" aria-label="復原">${ICONS.undo}</button>
+  <div class="ring-sub" hidden><svg class="ring-band" aria-hidden="true"><path/></svg><div class="ring-opts"></div></div>
 </div>
 <div id="panel" role="dialog" aria-label="設定">
   <h2>設定</h2>
@@ -579,8 +582,7 @@ export async function openEditor(root, materialId, hooks) {
     if (hold && e.pointerId === hold.pid) cancelHold();
     if (ring && e.pointerId === ring.pid) {
       if (e.pointerType === 'pen') penActive = false;
-      if (e.type === 'pointerup' && ring.hi) { const t = ring.hi; closeRing(); ringPick(t); }
-      else { ring.pid = null; ringHighlight(null); } // 原地放開：轉盤留著讓你點選
+      ringRelease(e.type === 'pointerup');
       return;
     }
     if (drawing && e.pointerId === drawing.pid) {
@@ -634,12 +636,16 @@ export async function openEditor(root, materialId, hooks) {
   // ---------- 工具轉盤（筆尖停住叫出） ----------
   // 網頁收不到 Apple Pencil Pro 的按壓訊號，改用「筆尖點下後不動約半秒」叫出。
   const HOLD_MS = 500, HOLD_SLOP = 4;
-  // 弧形工具列（仿 Apple Pencil 工具盤）：以筆尖為圓心的 C 形弧，放在握筆手的另一側，由上往下排列
-  const RING_R = 92, RING_BAND = 58, RING_STEP = 34; // 半徑、弧帶寬、項目間隔角度
-  const RING_ITEMS = ['pen', 'hl', 'eraser', 'lasso', 'undo'];
-  const ringEl = $('ring');
+  // 弧形工具列（仿 Apple Pencil 工具盤）：以筆尖為圓心的 C 形弧，放在握筆手的另一側，由上往下排列。
+  // 顏色與粗細在弧的上端，選到時在外圈展開第二層弧。
+  const RING_R = 100, RING_BAND = 58, RING_STEP = 30; // 半徑、弧帶寬、項目間隔角度
+  const SUB_R = RING_R + RING_BAND + 6, SUB_STEP = 19;
+  const RING_ITEMS = ['color', 'size', 'pen', 'hl', 'eraser', 'lasso', 'undo'];
+  const SIZE_DOT = { pen: [6, 10, 15], hl: [10, 15, 21], eraser: [8, 14, 21] };
+  const ringEl = $('ring'), subEl = ringEl.querySelector('.ring-sub');
+  const rad = (d) => d * Math.PI / 180;
   let hold = null; // {pid, x, y, timer}
-  let ring = null; // {pid|null, cx, cy, side, hi, angles}
+  let ring = null; // {pid|null, cx, cy, side, hi, angles, sub:{kind, angles, opts}|null}
   function startHold(e) {
     cancelHold();
     hold = { pid: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(holdFired, HOLD_MS) };
@@ -656,60 +662,128 @@ export async function openEditor(root, materialId, hooks) {
     liveDirty = true;
     openRing(h.x, h.y, h.pid);
   }
+  /** 在 svg 畫一段以 (o,o) 為圓心的弧帶 */
+  function bandPath(svg, r, band, from, to, side) {
+    const S = (r + band) * 2, o = S / 2;
+    svg.setAttribute('viewBox', `0 0 ${S} ${S}`); svg.style.width = svg.style.height = S + 'px';
+    svg.style.left = svg.style.top = -o + 'px';
+    const a0 = rad(from), a1 = rad(to);
+    const path = svg.querySelector('path');
+    const large = Math.abs(to - from) > 180 ? 1 : 0;
+    path.setAttribute('d', `M${o + Math.cos(a0) * r},${o + Math.sin(a0) * r}A${r},${r} 0 ${large} ${side < 0 ? 0 : 1} ${o + Math.cos(a1) * r},${o + Math.sin(a1) * r}`);
+    path.style.strokeWidth = band;
+  }
+  const place = (el, deg, r) => { el.style.transform = `translate(${Math.cos(rad(deg)) * r}px, ${Math.sin(rad(deg)) * r}px)`; };
+  /** 顏色：筆類工具，或套索已選取時可換選取筆畫的顏色；粗細：筆類與橡皮擦 */
+  const colorTool = () => (tool === 'pen' || tool === 'hl') ? tool : (tool === 'lasso' && sel ? 'pen' : null);
+  const sizeTool = () => (tool === 'lasso' ? null : tool);
   function openRing(x, y, pid) {
-    const reach = RING_R + RING_BAND / 2 + 8;
+    const reach = SUB_R + 30;
     // 右手：弧在筆尖左側；太靠邊時翻到另一側
     let side = prefs.hand === 'left' ? 1 : -1;
-    if (side < 0 && x - reach < 8) side = 1;
-    else if (side > 0 && x + reach > W - 8) side = -1;
-    const cx = x, cy = Math.max(reach * .85, Math.min(H - reach * .85, y));
+    if (side < 0 && x - (RING_R + RING_BAND) < 8) side = 1;
+    else if (side > 0 && x + (RING_R + RING_BAND) > W - 8) side = -1;
+    const cx = x, cy = Math.max(reach * .75, Math.min(H - RING_R - RING_BAND / 2, y));
     const n = RING_ITEMS.length, span = (n - 1) * RING_STEP;
     // 角度（螢幕座標，0 = 右、90 = 下）。左側弧以 180° 為中心，由上而下排列
     const mid = side < 0 ? 180 : 0;
     const angles = RING_ITEMS.map((_, i) => side < 0 ? mid + span / 2 - i * RING_STEP : mid - span / 2 + i * RING_STEP);
-    ring = { pid, cx, cy, side, hi: null, angles };
+    ring = { pid, cx, cy, side, hi: null, angles, sub: null };
     ringEl.style.left = cx + 'px'; ringEl.style.top = cy + 'px';
-    ringEl.style.setProperty('--ox', (side < 0 ? 100 : 0) + '%');
-    // 弧帶
-    const rad = (d) => d * Math.PI / 180, pad = RING_STEP / 2 + 4;
-    const a0 = rad(angles[0] + (side < 0 ? pad : -pad)), a1 = rad(angles[n - 1] - (side < 0 ? pad : -pad));
-    const S = (RING_R + RING_BAND) * 2, o = S / 2;
-    const svg = ringEl.querySelector('svg');
-    svg.setAttribute('viewBox', `0 0 ${S} ${S}`); svg.style.width = svg.style.height = S + 'px';
-    svg.style.left = svg.style.top = -o + 'px';
-    svg.querySelector('path').setAttribute('d', `M${o + Math.cos(a0) * RING_R},${o + Math.sin(a0) * RING_R}A${RING_R},${RING_R} 0 0 ${side < 0 ? 0 : 1} ${o + Math.cos(a1) * RING_R},${o + Math.sin(a1) * RING_R}`);
-    svg.querySelector('path').style.strokeWidth = RING_BAND;
-    ringEl.querySelectorAll('[data-ring]').forEach((b, i) => {
-      const a = rad(angles[i]);
-      b.style.transform = `translate(${Math.cos(a) * RING_R}px, ${Math.sin(a) * RING_R}px)`;
+    const pad = RING_STEP / 2 - 2;
+    bandPath(ringEl.querySelector(':scope > svg'), RING_R, RING_BAND, angles[0] + (side < 0 ? pad : -pad), angles[n - 1] - (side < 0 ? pad : -pad), side);
+    ringEl.querySelectorAll(':scope > [data-ring]').forEach((b, i) => place(b, angles[i], RING_R));
+    ringEl.hidden = false;
+    closeSub();
+    refreshRing();
+  }
+  function refreshRing() {
+    ringEl.querySelectorAll(':scope > [data-ring]').forEach((b) => {
       b.classList.toggle('on', b.dataset.ring === tool);
       const dot = b.querySelector('i');
       if (dot) dot.style.background = PALETTE[b.dataset.ring][cur[b.dataset.ring].c];
     });
+    const ct = colorTool(), st = sizeTool();
+    const cb = ringEl.querySelector('[data-ring="color"]'), sb = ringEl.querySelector('[data-ring="size"]');
+    cb.disabled = !ct; sb.disabled = !st;
+    cb.querySelector('b').style.background = ct ? (tool === 'lasso' ? 'conic-gradient(' + PALETTE.pen.join(',') + ',' + PALETTE.pen[0] + ')' : PALETTE[ct][cur[ct].c]) : 'var(--line)';
+    const d = st ? SIZE_DOT[st][cur[st].s] : 8;
+    Object.assign(sb.querySelector('b').style, { width: d + 'px', height: d + 'px' });
     ringEl.querySelector('[data-ring="undo"]').disabled = !stack().u.length;
-    ringEl.hidden = false;
-    ringHighlight(null);
   }
-  function closeRing() { ring = null; ringEl.hidden = true; }
+  function openSub(kind) {
+    if (ring.sub?.kind === kind) return;
+    const ct = colorTool(), st = sizeTool();
+    if ((kind === 'color' && !ct) || (kind === 'size' && !st)) { closeSub(); return; }
+    const opts = kind === 'color' ? PALETTE[ct].map((c, i) => ({ v: i, c })) : [0, 1, 2].map((i) => ({ v: i, d: SIZE_DOT[st][i] }));
+    const base = ring.angles[RING_ITEMS.indexOf(kind)];
+    // 沿著主弧外側、往主弧延伸的方向展開（避開右上方的筆桿）
+    const dir = ring.side;
+    const start = base - dir * SUB_STEP * .5;
+    const angles = opts.map((_, i) => start + dir * i * SUB_STEP);
+    ring.sub = { kind, angles, opts };
+    const pad = SUB_STEP / 2 - 1;
+    bandPath(subEl.querySelector('svg'), SUB_R, 50, angles[0] - dir * pad, angles[angles.length - 1] + dir * pad, dir);
+    const box = subEl.querySelector('.ring-opts');
+    const curV = kind === 'color' ? (tool === 'lasso' ? -1 : cur[ct].c) : cur[st].s;
+    box.innerHTML = opts.map((o) => `<button data-opt="${o.v}" class="${o.v === curV ? 'on' : ''}" aria-label="${kind === 'color' ? '顏色' : '粗細'} ${o.v + 1}">${kind === 'color' ? `<b class="ring-color" style="background:${o.c}"></b>` : `<b class="ring-size" style="width:${o.d}px;height:${o.d}px"></b>`}</button>`).join('');
+    box.querySelectorAll('button').forEach((b, i) => { place(b, angles[i], SUB_R); b.onclick = () => { applyOpt(kind, +b.dataset.opt); refreshRing(); ring && (ring.sub = null, openSub(kind)); }; });
+    subEl.hidden = false;
+  }
+  function closeSub() { if (ring) ring.sub = null; subEl.hidden = true; }
+  function applyOpt(kind, v) {
+    if (kind === 'color') {
+      if (tool === 'lasso') { if (sel) recolor(PALETTE.pen[v]); }
+      else cur[tool].c = v;
+    } else cur[tool].s = v;
+    ui();
+  }
+  function closeRing() { ring = null; ringEl.hidden = true; subEl.hidden = true; }
+  const angDist = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  function nearest(deg, angles, tol) {
+    let best = -1, bd = tol;
+    angles.forEach((a, i) => { const d = angDist(deg, a); if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
   function ringHover(x, y) {
     const dx = x - ring.cx, dy = y - ring.cy, r = Math.hypot(dx, dy);
-    if (r < RING_R - RING_BAND) { ringHighlight(null); return; }
     const deg = Math.atan2(dy, dx) * 180 / Math.PI;
-    let best = null, bd = RING_STEP / 2 + 6;
-    ring.angles.forEach((a, i) => { const d = Math.abs(((deg - a) % 360 + 540) % 360 - 180); if (d < bd) { bd = d; best = RING_ITEMS[i]; } });
-    if (best === 'undo' && !stack().u.length) best = null;
-    ringHighlight(best);
+    // 外圈展開時：往外滑就在外圈選；介於兩圈之間維持原狀，避免斜著滑過去時誤切換
+    if (ring.sub && r > RING_R + 12) {
+      if (r < RING_R + RING_BAND / 2 + 4) return;
+      const i = nearest(deg, ring.sub.angles, SUB_STEP / 2 + 4);
+      ringHighlight(i >= 0 ? { opt: ring.sub.opts[i].v } : null);
+      return;
+    }
+    if (r < RING_R - RING_BAND) { ringHighlight(null); return; }
+    const i = nearest(deg, ring.angles, RING_STEP / 2 - 3);
+    if (i < 0) return; // 兩格之間：維持目前的選擇
+    let t = i >= 0 ? RING_ITEMS[i] : null;
+    if (t && ringEl.querySelector(`[data-ring="${t}"]`).disabled) t = null;
+    if (t === 'color' || t === 'size') openSub(t);
+    else if (t) closeSub();
+    ringHighlight(t ? { item: t } : null);
   }
-  function ringHighlight(t) {
-    if (ring) ring.hi = t;
-    ringEl.querySelectorAll('[data-ring]').forEach((b) => b.classList.toggle('hi', b.dataset.ring === t));
+  function ringHighlight(h) {
+    if (ring) ring.hi = h;
+    ringEl.querySelectorAll(':scope > [data-ring]').forEach((b) => b.classList.toggle('hi', !!h && b.dataset.ring === h.item));
+    subEl.querySelectorAll('[data-opt]').forEach((b) => b.classList.toggle('hi', !!h && h.opt === +b.dataset.opt));
+  }
+  /** 筆離開螢幕：滑到哪一格就套用哪一格；停在顏色/粗細或原地放開則保留轉盤讓你點選 */
+  function ringRelease(up) {
+    const h = up ? ring.hi : null;
+    ring.pid = null;
+    if (h?.opt != null) { applyOpt(ring.sub.kind, h.opt); closeRing(); return; }
+    if (h?.item && h.item !== 'color' && h.item !== 'size') { closeRing(); ringPick(h.item); return; }
+    ringHighlight(null);
   }
   function ringPick(t) { if (t === 'undo') undo(); else setTool(t); }
-  ringEl.querySelectorAll('[data-ring]').forEach((b) => (b.onclick = () => {
-    if (b.dataset.ring === 'undo') { undo(); ringEl.querySelector('[data-ring="undo"]').disabled = !stack().u.length; return; } // 點復原：轉盤留著可連點
-    setTool(b.dataset.ring); closeRing();
+  ringEl.querySelectorAll(':scope > [data-ring]').forEach((b) => (b.onclick = () => {
+    const t = b.dataset.ring;
+    if (t === 'color' || t === 'size') { if (ring?.sub?.kind === t) closeSub(); else openSub(t); return; }
+    if (t === 'undo') { undo(); refreshRing(); return; } // 點復原：轉盤留著可連點
+    setTool(t); closeRing();
   }));
-
   function setTool(t) { if (t !== 'lasso') clearSel(); tool = t; hover = null; liveDirty = true; ui(); }
   root.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   function ui() {

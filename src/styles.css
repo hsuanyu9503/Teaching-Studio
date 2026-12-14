@@ -114,5 +114,13 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 #ring button.on{background:var(--on);color:var(--onink)}
 #ring button.hi{background:var(--acc);color:#fff}
 #ring button:disabled{opacity:.3}
+#ring .ring-color{display:block;width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+#ring .ring-size{display:block;border-radius:50%;background:currentColor}
+#ring .ring-sub,#ring .ring-opts{position:absolute;left:0;top:0;width:0;height:0}
+#ring .ring-opts button{left:-21px;top:-21px;width:42px;height:42px}
+#ring .ring-opts button.on{background:none;box-shadow:inset 0 0 0 2.5px var(--acc)}
+#ring .ring-opts button.on .ring-size{background:var(--acc)}
+#ring .ring-opts button.hi{background:var(--acc)}
+#ring .ring-opts button.hi .ring-color{box-shadow:0 0 0 2px #fff}
 @keyframes ring-in{from{opacity:0;scale:.7}to{opacity:1;scale:1}}
 @media(prefers-reduced-motion:reduce){#ring .ring-band,#ring button{animation:none;transition:none}}
