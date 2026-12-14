@@ -34,7 +34,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 空白頁預設 1600 × 1000；在某頁後面插入空白頁時，沿用該頁的尺寸。
 - 筆畫點以世界座標存（小數兩位），與螢幕解析度、縮放無關。投影端、縮圖、匯出都直接用同一份資料重畫。
 
-## 資料結構（IndexedDB `teaching-studio`，版本 1）
+## 資料結構（IndexedDB `teaching-studio`，版本 2）
 
 ### `materials`：備課範本（keyPath `id`）
 
@@ -75,15 +75,37 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 筆畫 `id` 是全域唯一字串、`z` 以時間為主並單調遞增，之後多裝置同步或即時投影時可以直接合併。
 - **圖層 `layerId`**
   - `tpl`：範本本身的筆跡（本次實作的唯一圖層）
-  - `lesson:<lessonId>`：（之後）某個班級上課時的筆跡
+  - `lesson:<lessonId>`：某個班級上課時的筆跡
   - `private:<...>`：（之後）老師專用圖層，不送到投影端
   - 遮罩揭曉也會是一個圖層（遮罩形狀 + 是否已揭開）
+
+### `classes`：班級（keyPath `id`，v2 新增）
+
+```js
+{ id, name, createdAt, updatedAt }
+```
+
+### `lessons`：上課紀錄（keyPath `id`，index `materialId`、`classId`，v2 新增）
+
+```js
+{ id, materialId, classId, createdAt, updatedAt, lastPageId,
+  pages: [ { id, type: 'blank', w, h, bg, afterId } ] } // 只屬於這個班的頁，排在範本頁 afterId 之後（null = 最前面）
+```
+
+- **每班每份教材一筆**，下次上課接著寫（不依日期分開）。
+- 上課畫面 = 範本頁（`materials.pages`）+ 本班加的頁（依 `afterId` 插入，`store.mergePages`）。
+  範本筆跡 `tpl` 唯讀墊在下面，只寫入本班圖層 `lesson:<id>`；橡皮擦、套索只作用在本班圖層。
+- 上課模式只能插入／刪除「本班加的頁」；範本頁的刪除與排序只能在備課模式做。
+  範本頁被刪掉時，掛在它後面的本班頁會排到最後。
+- **存回範本**（這一頁或全部頁面）：本班筆跡「移到」範本圖層（本班畫面看起來不變、不會重複疊兩份），
+  本班加的頁會依原位置插入範本、成為所有班都看得到的頁。
+- 刪除班級會一併刪除它在所有教材上的上課紀錄與筆跡；刪除教材也會刪除各班的上課紀錄。
+- 路由：`#m-<教材id>` 備課、`#m-<教材id>/c-<班級id>` 上課。
 
 ## 之後的擴充（本次未實作，但資料結構已預留）
 
 | 功能 | 規劃 |
 | --- | --- |
-| 班級紀錄 | 新增 `classes`（班級）與 `lessons`（某班使用某份範本的上課紀錄：`{id, materialId, classId, createdAt}`）兩個 store。上課時畫面 = 範本圖層 `tpl` + 該班圖層 `lesson:<id>`，只寫入班級圖層。「存回範本」= 把班級圖層的筆畫複製到 `tpl`。頁面增刪以範本為準。 |
 | 雲端同步 | Google 登入後同步到 `appDataFolder`：教材 JSON、每頁筆跡 JSON、原始 PDF。以 `updatedAt` 和筆畫 id 合併。 |
 | 匯出 | PDF（原檔頁面 + 筆跡向量）與完整備份檔（zip：materials / ink / files）。 |
 | 投影端 | 乾淨的唯讀頁面，不顯示工具面板。Firebase Realtime Database 只傳「目前教材、頁面 id、筆畫增刪」；PDF 由投影端自己從雲端硬碟讀取。老師專用圖層不送出。 |

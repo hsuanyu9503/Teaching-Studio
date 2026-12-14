@@ -11,10 +11,14 @@ let routing = Promise.resolve();
 function route() {
   routing = routing.then(async () => {
     if (closeCurrent) { const c = closeCurrent; closeCurrent = null; await c(); }
-    const id = location.hash.startsWith('#m-') ? decodeURIComponent(location.hash.slice(3)) : null;
+    // #m-<教材id> 備課；#m-<教材id>/c-<班級id> 上課
+    const mt = /^#m-([^/]+)(?:\/c-(.+))?$/.exec(location.hash);
+    const id = mt ? decodeURIComponent(mt[1]) : null;
+    const classId = mt?.[2] ? decodeURIComponent(mt[2]) : null;
+    const href = (mid, cid) => 'm-' + encodeURIComponent(mid) + (cid ? '/c-' + encodeURIComponent(cid) : '');
     try {
-      if (id) closeCurrent = await openEditor(app, id, { onExit: () => go('') });
-      else closeCurrent = await openLibrary(app, { open: (mid) => go('m-' + encodeURIComponent(mid)) });
+      if (id) closeCurrent = await openEditor(app, id, { onExit: () => go(''), onSwitch: (cid) => go(href(id, cid)) }, { classId });
+      else closeCurrent = await openLibrary(app, { open: (mid, cid) => go(href(mid, cid)) });
     } catch (e) {
       console.error(e);
       toast(e?.message || String(e), 5000);

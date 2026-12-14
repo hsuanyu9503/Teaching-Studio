@@ -4,8 +4,9 @@ import { uid } from './ids.js';
 import { openBytes, destroyDoc, PT } from '../pdf/pdf.js';
 
 export const SCHEMA = 1;
-/** 範本本身的筆跡圖層。之後的班級紀錄會用 `lesson:<lessonId>`，老師專用圖層用 `private:...` */
+/** 範本本身的筆跡圖層。班級紀錄用 `lesson:<lessonId>`，之後老師專用圖層用 `private:...` */
 export const LAYER_TEMPLATE = 'tpl';
+export const lessonLayer = (lessonId) => `lesson:${lessonId}`;
 export const BLANK = { w: 1600, h: 1000 };
 
 /**
@@ -97,12 +98,18 @@ export async function loadInk(materialId, layerId = LAYER_TEMPLATE) {
 export async function saveInk(materialId, layerId, pageId, strokes) {
   await db.put('ink', { materialId, layerId, pageId, strokes, updatedAt: Date.now() });
 }
-/** 刪除頁面：教材的頁面清單和該頁所有圖層的筆跡一起刪 */
-export async function deletePageData(m, pageId) {
+/**
+ * 刪除頁面：頁面所屬的紀錄（教材或上課紀錄）和該頁所有圖層的筆跡一起刪
+ * @param {any} m 教材
+ * @param {string} pageId
+ * @param {any} [lesson] 刪的是班級專屬頁時傳入上課紀錄
+ */
+export async function deletePageData(m, pageId, lesson) {
   const recs = await db.getAllByIndex('ink', 'materialId', m.id);
-  m.updatedAt = Date.now();
+  const owner = lesson || m;
+  owner.updatedAt = Date.now();
   await db.batch([
-    { store: 'materials', put: m },
+    { store: lesson ? 'lessons' : 'materials', put: owner },
     ...recs.filter((r) => r.pageId === pageId).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] })),
   ]);
 }
@@ -111,6 +118,7 @@ export async function deleteMaterial(id) {
   const m = await db.get('materials', id);
   if (!m) return;
   await db.deleteByIndex('ink', 'materialId', id);
+  await db.deleteByIndex('lessons', 'materialId', id);
   const others = (await db.getAll('materials')).filter((x) => x.id !== id);
   const used = new Set(others.flatMap((x) => x.fileIds || []));
   await db.batch([
@@ -124,4 +132,73 @@ export async function renameMaterial(id, title) {
   if (!m) return;
   m.title = title;
   await saveMaterial(m);
+}
+
+// ---------- 班級與上課紀錄 ----------
+/**
+ * @typedef {{id:string, name:string, createdAt:number, updatedAt:number}} ClassRec
+ * @typedef {BlankPage & {afterId:string|null}} LessonPage 只屬於這個班的頁面，排在範本頁 afterId 之後（null = 最前面）
+ * @typedef {{id:string, materialId:string, classId:string, createdAt:number, updatedAt:number,
+ *   lastPageId?:string, pages:LessonPage[]}} Lesson
+ */
+export async function listClasses() {
+  const all = await db.getAll('classes');
+  return all.sort((a, b) => a.createdAt - b.createdAt);
+}
+export const getClass = (id) => db.get('classes', id);
+export async function createClass(name) {
+  const now = Date.now();
+  const c = { id: uid(), name, createdAt: now, updatedAt: now };
+  await db.put('classes', c);
+  return c;
+}
+export async function renameClass(id, name) {
+  const c = await db.get('classes', id);
+  if (!c) return;
+  c.name = name; c.updatedAt = Date.now();
+  await db.put('classes', c);
+}
+/** 刪除班級：連同這個班在所有教材上的上課紀錄與筆跡 */
+export async function deleteClass(id) {
+  const lessons = await db.getAllByIndex('lessons', 'classId', id);
+  const ops = [{ store: 'classes', del: id }];
+  for (const l of lessons) {
+    ops.push({ store: 'lessons', del: l.id });
+    const layer = lessonLayer(l.id);
+    const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
+    for (const r of recs) if (r.layerId === layer) ops.push({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] });
+  }
+  await db.batch(ops);
+}
+/** 取得（沒有就建立）某班使用某份教材的上課紀錄 */
+export async function getLesson(materialId, classId, create = true) {
+  const list = await db.getAllByIndex('lessons', 'materialId', materialId);
+  let l = list.find((x) => x.classId === classId);
+  if (!l && create) {
+    const now = Date.now();
+    l = { id: uid(), materialId, classId, createdAt: now, updatedAt: now, pages: [] };
+    await db.put('lessons', l);
+  }
+  return l || null;
+}
+export const lessonsOfMaterial = (materialId) => db.getAllByIndex('lessons', 'materialId', materialId);
+export async function saveLesson(l, touch = true) {
+  if (touch) l.updatedAt = Date.now();
+  await db.put('lessons', l);
+}
+/** 班級畫面的頁面順序：範本頁，加上班級專屬頁（插在 afterId 那頁之後；找不到就放最後） */
+export function mergePages(m, lesson) {
+  if (!lesson?.pages?.length) return m.pages.slice();
+  const after = new Map();
+  const orphans = [];
+  const ids = new Set(m.pages.map((p) => p.id));
+  for (const lp of lesson.pages) {
+    const k = lp.afterId === null ? '' : lp.afterId;
+    if (k !== '' && !ids.has(k)) { orphans.push(lp); continue; }
+    if (!after.has(k)) after.set(k, []);
+    after.get(k).push(lp);
+  }
+  const out = [...(after.get('') || [])];
+  for (const p of m.pages) { out.push(p); out.push(...(after.get(p.id) || [])); }
+  return out.concat(orphans);
 }

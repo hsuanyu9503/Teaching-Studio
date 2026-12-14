@@ -8,6 +8,7 @@ const THUMB_W = 132;
  *  root:HTMLElement, list:HTMLElement,
  *  pages:()=>any[], ink:(id:string)=>any[], current:()=>string,
  *  go:(id:string)=>void, move:(from:number,to:number)=>void,
+ *  mark?:(p:any)=>boolean,
  * }} o
  */
 export function createSidebar(o) {
@@ -32,9 +33,9 @@ export function createSidebar(o) {
     const pages = o.pages();
     const ids = new Set(pages.map((p) => p.id));
     for (const [id, u] of urls) if (!ids.has(id)) { URL.revokeObjectURL(u); urls.delete(id); }
-    list.innerHTML = pages.map((p, i) => `<div class="th${p.id === cur ? ' on' : ''}" role="listitem" data-id="${p.id}" data-i="${i}">
+    list.innerHTML = pages.map((p, i) => { const own = o.mark?.(p); return `<div class="th${p.id === cur ? ' on' : ''}${own ? ' own' : ''}" role="listitem" data-id="${p.id}" data-i="${i}">
       <div class="th-img" style="aspect-ratio:${p.w}/${p.h}">${urls.has(p.id) ? `<img src="${urls.get(p.id)}" alt="" draggable="false">` : ''}</div>
-      <span class="th-n">${i + 1}</span></div>`).join('');
+      <span class="th-n">${i + 1}${own ? '<em>本班</em>' : ''}</span></div>`; }).join('');
     for (const el of list.children) io.observe(el);
     for (const p of pages) if (!urls.has(p.id)) stale.add(p.id);
     pump();
