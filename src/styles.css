@@ -41,6 +41,8 @@ button:disabled{opacity:.3;cursor:default}
 .row small{display:block;color:var(--mute);font-size:13px}
 input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .danger{color:var(--danger);border:1px solid currentColor;height:40px;font-size:14px}
+#o-export{color:var(--acc);border:1px solid currentColor;height:40px;font-size:14px;flex:none;padding:0 12px}
+.row>span{flex:1}
 #stats,#note{color:var(--mute);font-size:13px}
 #note{margin:10px 0 0}
 
@@ -102,6 +104,7 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .lib-empty h2{font-size:22px;margin:0 0 8px}
 .lib-empty p{color:var(--mute);font-size:16px;line-height:1.6;margin:0}
 .lib-foot{max-width:1240px;margin:40px auto 0;color:var(--mute);font-size:13px}
+.lib-foot b{font-weight:600;color:var(--fg,inherit)}
 
 /* 直式 iPad（寬度不足時）把工具列收窄，維持一列 */
 @media (max-width:900px){

@@ -22,7 +22,10 @@ src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freeha
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
 src/editor/sidebar.js      頁面縮圖側欄：跳頁、長按拖曳排序
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
-src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除
+src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除、匯出 PDF、備份／還原
+src/export/pdfexport.js    匯出 PDF（pdf-lib，動態載入）
+src/export/backup.js       完整備份檔的產生與還原
+src/export/zip.js          不壓縮的 zip 寫入／讀取（備份檔格式）
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -102,12 +105,39 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 刪除班級會一併刪除它在所有教材上的上課紀錄與筆跡；刪除教材也會刪除各班的上課紀錄。
 - 路由：`#m-<教材id>` 備課、`#m-<教材id>/c-<班級id>` 上課。
 
+## 匯出 PDF
+
+- 用 pdf-lib（第一次匯出時才載入，也已預先快取，可離線）。
+- PDF 頁：用 `copyPages` 把原檔頁面原封不動複製，文字仍是向量、可搜尋，檔案不會因重新算繪而變大或變糊。
+- 空白頁：依頁面大小（世界座標 ÷ `PT`）建立新頁，重畫格線或橫線。
+- 筆跡以向量畫在上面：原子筆是 perfect-freehand 算出的外框（與畫面同一組參數），填色；
+  螢光筆是圓頭線條，50% 透明 + Multiply 混合，與畫面相同。順序也與畫面相同：先螢光筆、再原子筆。
+- 座標：PDF.js 的 viewport transform `M` 把 PDF 使用者座標轉成畫面座標（含 `/Rotate` 與裁切），
+  匯出時把世界座標 ÷ `PT` 後乘上 `M⁻¹`；`drawSvgPath` 本身會翻轉 y，矩陣中已抵消。
+- 匯出範本：只有範本圖層。匯出某班：範本筆跡 + 本班筆跡，並包含本班加的頁面（依 `mergePages` 的順序）。
+
+## 備份檔
+
+一般的 zip（不壓縮；PDF 本身已壓縮過）：
+
+```
+backup.json     { format:'teaching-studio-backup', version:1, schema:2, exportedAt,
+                  materials（不含封面）, classes, lessons, ink, files（不含內容） }
+files/<id>.pdf  PDF 原檔
+```
+
+- 還原是「合併」：備份裡的紀錄依 id 寫入，同 id 以備份為準；這台裝置上其他資料不動。PDF 原檔已存在（同 id）就略過。
+- 還原時封面設為 null，回到教材庫會重新產生。
+- iPad 上存檔：產生完成後跳出對話框，按下按鈕才呼叫 `navigator.share({files})`（需要使用者的點擊），
+  可存到「檔案」、iCloud、Google 雲端硬碟或 AirDrop；不支援分享檔案的瀏覽器改用下載。
+- 上次備份時間存在 `localStorage['ts-last-backup']`，顯示在教材庫底部。
+- 讀取器也支援 deflate 壓縮的 zip（`DecompressionStream`），之後若改成壓縮格式仍能讀舊檔。
+
 ## 之後的擴充（本次未實作，但資料結構已預留）
 
 | 功能 | 規劃 |
 | --- | --- |
 | 雲端同步 | Google 登入後同步到 `appDataFolder`：教材 JSON、每頁筆跡 JSON、原始 PDF。以 `updatedAt` 和筆畫 id 合併。 |
-| 匯出 | PDF（原檔頁面 + 筆跡向量）與完整備份檔（zip：materials / ink / files）。 |
 | 投影端 | 乾淨的唯讀頁面，不顯示工具面板。Firebase Realtime Database 只傳「目前教材、頁面 id、筆畫增刪」；PDF 由投影端自己從雲端硬碟讀取。老師專用圖層不送出。 |
 | 課堂工具 | 計時器、抽籤、分組：獨立模組，資料（學生名單）掛在 `classes`。 |
 

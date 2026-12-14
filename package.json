@@ -18,6 +18,7 @@
     "url": "git+https://github.com/hsuanyu9503/Teaching-Studio.git"
   },
   "dependencies": {
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.5.438",
     "perfect-freehand": "1.2.3"
   },

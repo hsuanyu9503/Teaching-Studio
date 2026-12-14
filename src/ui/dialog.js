@@ -55,3 +55,36 @@ export function toast(msg, ms = 2600) {
   if (ms) toastT = setTimeout(() => t.classList.add('hide'), ms);
 }
 export function hideToast() { document.getElementById('toast')?.classList.add('hide'); }
+
+/**
+ * 產生好的檔案交給使用者。iPad 上要在「使用者的點擊」裡呼叫分享，
+ * 所以先顯示一個對話框，等老師按下按鈕才打開分享選單（可存到「檔案」、AirDrop、雲端硬碟等）。
+ * 不支援分享檔案的瀏覽器改用下載。
+ * @returns {Promise<boolean>} 是否已交出檔案
+ */
+export function saveFileDialog({ title, body = '', blob, filename }) {
+  const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  const mb = blob.size / 1048576;
+  const size = mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(blob.size / 1024))} KB`;
+  return open(`<h2>${esc(title)}</h2><p>${esc(filename)}（${size}）${body ? `<br>${esc(body)}` : ''}</p>
+    <div class="dlg-act"><button class="btn" data-x>取消</button>
+    <button class="btn btn-main" data-go>${canShare ? '分享／儲存…' : '下載'}</button></div>`,
+  (w, close) => {
+    w.querySelector('[data-x]').onclick = () => close(false);
+    w.querySelector('[data-go]').onclick = async () => {
+      if (canShare) {
+        try { await navigator.share({ files: [file], title: filename }); close(true); }
+        catch (e) { if (e?.name !== 'AbortError') { console.warn(e); download(); close(true); } }
+        return;
+      }
+      download(); close(true);
+    };
+    function download() {
+      const u = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), { href: u, download: filename });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 60000);
+    }
+  });
+}
