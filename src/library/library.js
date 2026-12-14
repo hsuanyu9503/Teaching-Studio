@@ -17,6 +17,7 @@ export async function openLibrary(root, hooks) {
   <header class="lib-head">
     <h1>教材庫</h1>
     <div class="lib-act">
+      <button class="btn" id="l-classes">${ICONS.users}<span>班級</span></button>
       <button class="btn" id="l-blank">${ICONS.plus}<span>空白筆記</span></button>
       <button class="btn btn-main" id="l-import">${ICONS.file}<span>匯入 PDF</span></button>
       <input id="l-file" type="file" accept="application/pdf,.pdf" multiple hidden>
@@ -65,18 +66,55 @@ export async function openLibrary(root, hooks) {
     if (e.target.closest('.card-open')) { hooks.open(id); return; }
     if (e.target.closest('.card-more')) {
       const m = await store.getMaterial(id); if (!m) return;
-      const v = await menuDialog({ title: m.title, items: [{ v: 'open', label: '開啟' }, { v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除', danger: true }] });
+      const [classes, lessons] = await Promise.all([store.listClasses(), store.lessonsOfMaterial(id)]);
+      const has = new Set(lessons.map((l) => l.classId));
+      const v = await menuDialog({ title: m.title, items: [
+        { v: 'open', label: '備課（編輯範本）' },
+        ...classes.map((c) => ({ v: 'c:' + c.id, label: `上課：${c.name}${has.has(c.id) ? '（接續上次）' : ''}` })),
+        { v: 'newc', label: '＋ 新增班級並上課' },
+        { v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除', danger: true },
+      ] });
       if (v === 'open') hooks.open(id);
+      if (v?.startsWith('c:')) hooks.open(id, v.slice(2));
+      if (v === 'newc') {
+        const name = await promptDialog({ title: '新增班級', placeholder: '例如：三年二班', ok: '建立' });
+        if (name) { const c = await store.createClass(name); hooks.open(id, c.id); }
+      }
       if (v === 'rename') {
         const t = await promptDialog({ title: '重新命名', value: m.title });
         if (t) { await store.renameMaterial(id, t); render(); }
       }
       if (v === 'del') {
-        const ok = await confirmDialog({ title: `刪除「${m.title}」？`, body: '這份備課檔的所有頁面與筆跡都會從這台裝置刪除，無法復原。', ok: '刪除', danger: true });
+        const ok = await confirmDialog({ title: `刪除「${m.title}」？`, body: '這份備課檔的所有頁面與筆跡，包含各班的上課紀錄，都會從這台裝置刪除，無法復原。', ok: '刪除', danger: true });
         if (ok) { await store.deleteMaterial(id); toast('已刪除'); render(); }
       }
     }
   });
+
+  // 班級管理：新增、重新命名、刪除
+  root.querySelector('#l-classes').onclick = async () => {
+    const classes = await store.listClasses();
+    const v = await menuDialog({ title: classes.length ? '班級' : '還沒有班級', items: [
+      ...classes.map((c) => ({ v: c.id, label: c.name })),
+      { v: 'new', label: '＋ 新增班級' },
+    ] });
+    if (!v) return;
+    if (v === 'new') {
+      const name = await promptDialog({ title: '新增班級', placeholder: '例如：三年二班', ok: '建立' });
+      if (name) { await store.createClass(name); toast(`已新增「${name}」`); }
+      return;
+    }
+    const c = classes.find((x) => x.id === v);
+    const a = await menuDialog({ title: c.name, items: [{ v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除班級', danger: true }] });
+    if (a === 'rename') {
+      const name = await promptDialog({ title: '班級名稱', value: c.name });
+      if (name) await store.renameClass(c.id, name);
+    }
+    if (a === 'del') {
+      const ok = await confirmDialog({ title: `刪除「${c.name}」？`, body: '這個班在所有教材上的上課筆跡與上課時加的頁面都會刪除，無法復原。範本不受影響。', ok: '刪除', danger: true });
+      if (ok) { await store.deleteClass(c.id); toast('已刪除班級'); }
+    }
+  };
 
   root.querySelector('#l-blank').onclick = async () => {
     const t = await promptDialog({ title: '新增空白筆記', value: '空白筆記', ok: '建立' });

@@ -7,10 +7,9 @@ import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
-import { confirmDialog, toast } from '../ui/dialog.js';
+import { confirmDialog, menuDialog, promptDialog, toast } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 
-const LAYER = store.LAYER_TEMPLATE;
 const PREF_KEY = 'ts-prefs-v1';
 
 function loadPrefs() {
@@ -24,6 +23,7 @@ const TEMPLATE = `
 <div id="bar" role="toolbar" aria-label="書寫工具">
   <button id="b-home" aria-label="回到教材庫" title="教材庫">${ICONS.home}</button>
   <button id="b-side" aria-label="頁面縮圖" title="頁面縮圖">${ICONS.pages}</button>
+  <button id="b-ctx" class="ctx" aria-label="切換備課或上課班級" title="備課／上課"></button>
   <span class="sep"></span>
   <button id="t-pen" data-tool="pen" aria-label="原子筆 (P)" title="原子筆">${ICONS.pen}</button>
   <button id="t-hl" data-tool="hl" aria-label="螢光筆 (H)" title="螢光筆">${ICONS.hl}</button>
@@ -70,20 +70,32 @@ const TEMPLATE = `
   <div class="row"><span>轉盤出現在筆尖的<small>右手寫字放左邊，才不會被手擋住</small></span><div class="seg" id="o-hand"><button data-v="right">左側</button><button data-v="left">右側</button></div></div>
   <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
   <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
-  <p id="note">PDF 原檔不會被修改，筆跡存在獨立圖層。資料只存在這台裝置的瀏覽器裡。</p>
+  <p id="note"></p>
 </div>`;
 
 /**
  * 開啟一份教材。回傳關閉函式。
+ * 備課模式：編輯範本圖層 `tpl`。
+ * 上課模式（classId）：範本筆跡唯讀墊在下面，只寫入這個班的圖層 `lesson:<id>`；
+ * 上課時插入的空白頁只屬於這個班，可「存回範本」。
  * @param {HTMLElement} root
  * @param {string} materialId
- * @param {{onExit:()=>void}} hooks
+ * @param {{onExit:()=>void, onSwitch:(classId:string|null)=>void}} hooks
+ * @param {{classId?:string|null}} [opts]
  */
-export async function openEditor(root, materialId, hooks) {
+export async function openEditor(root, materialId, hooks, opts = {}) {
   const m = await store.getMaterial(materialId);
   if (!m) throw new Error('找不到這份教材');
+  const cls = opts.classId ? await store.getClass(opts.classId) : null;
+  if (opts.classId && !cls) throw new Error('找不到這個班級');
+  const lesson = cls ? await store.getLesson(m.id, cls.id) : null;
+  const LAYER = lesson ? store.lessonLayer(lesson.id) : store.LAYER_TEMPLATE;
   const inkMap = await store.loadInk(m.id, LAYER);
-  for (const arr of inkMap.values()) for (const s of arr) seeZ(s.z);
+  const baseInk = lesson ? await store.loadInk(m.id, store.LAYER_TEMPLATE) : null; // 上課時墊在下面的範本筆跡（唯讀）
+  for (const mp of [inkMap, baseInk]) if (mp) for (const arr of mp.values()) for (const s of arr) seeZ(s.z);
+  const owner = lesson || m; // 存放頁面清單／上次頁面的紀錄
+  const isLessonPage = (pg) => !!lesson && lesson.pages.includes(pg);
+  let pages = store.mergePages(m, lesson);
 
   root.innerHTML = TEMPLATE;
   root.className = 'editor';
@@ -99,8 +111,8 @@ export async function openEditor(root, materialId, hooks) {
   const bar = $('bar'), side = $('side');
 
   const prefs = loadPrefs();
-  let pageIdx = Math.max(0, m.pages.findIndex((p) => p.id === m.lastPageId));
-  let page = m.pages[pageIdx];
+  let pageIdx = Math.max(0, pages.findIndex((p) => p.id === owner.lastPageId));
+  let page = pages[pageIdx];
   let strokes = [];
   const stacks = new Map(); // pageId -> {u:[], r:[]}
   let W = 0, H = 0, dpr = 1;
@@ -142,30 +154,37 @@ export async function openEditor(root, materialId, hooks) {
   function changed() { sceneDirty = true; liveDirty = true; ui(); markDirty(page.id); sidebar.invalidate(page.id); }
 
   // ---------- persistence ----------
-  const dirty = new Set();
-  let saveT = 0, coverDirty = false;
+  const dirty = new Set(); // 目前圖層要存的頁
+  const dirtyBase = new Set(); // 存回範本時，範本圖層要存的頁
+  let saveT = 0, coverDirty = false, materialDirty = false;
   function markDirty(pid) {
     dirty.add(pid);
-    if (m.pages[0]?.id === pid) coverDirty = true;
+    if (!lesson && m.pages[0]?.id === pid) coverDirty = true;
     clearTimeout(saveT); saveT = setTimeout(flush, 400);
   }
   let saving = Promise.resolve();
   function flush() {
     clearTimeout(saveT);
-    if (!dirty.size) return saving;
+    if (!dirty.size && !dirtyBase.size && !materialDirty) return saving;
     const ids = [...dirty]; dirty.clear();
+    const bids = [...dirtyBase]; dirtyBase.clear();
+    const md = materialDirty; materialDirty = false;
     saving = saving.then(async () => {
       try {
         for (const pid of ids) {
-          if (!m.pages.some((p) => p.id === pid)) continue;
+          if (!pages.some((p) => p.id === pid)) continue;
           await store.saveInk(m.id, LAYER, pid, (inkMap.get(pid) || []).map(toData));
         }
+        for (const pid of bids) await store.saveInk(m.id, store.LAYER_TEMPLATE, pid, (baseInk.get(pid) || []).map(toData));
         if (coverDirty) m.cover = null;
-        await store.saveMaterial(m);
+        if (lesson) { await store.saveLesson(lesson); if (md || coverDirty) await store.saveMaterial(m); }
+        else await store.saveMaterial(m);
       } catch (e) {
         console.error(e);
         toast('儲存失敗：' + (e?.message || e) + '。裝置空間可能不足。', 6000);
         for (const pid of ids) dirty.add(pid);
+        for (const pid of bids) dirtyBase.add(pid);
+        if (md) materialDirty = true;
       }
     });
     return saving;
@@ -180,7 +199,7 @@ export async function openEditor(root, materialId, hooks) {
     clearTimeout(metaT);
     if (!metaPending) return;
     metaPending = false;
-    saving = saving.then(() => store.saveMaterial(m, touch)).catch(console.error);
+    saving = saving.then(() => (lesson ? store.saveLesson(lesson, touch) : store.saveMaterial(m, touch))).catch(console.error);
   }
 
   // ---------- 版面與視角 ----------
@@ -280,7 +299,7 @@ export async function openEditor(root, materialId, hooks) {
     }
   }
   function preloadNeighbors() {
-    for (const d of [1, -1, 2]) { const pg = m.pages[pageIdx + d]; if (pg) ensureBase(pg); }
+    for (const d of [1, -1, 2]) { const pg = pages[pageIdx + d]; if (pg) ensureBase(pg); }
   }
 
   let tile = null, tileJob = null, tileT = 0;
@@ -318,6 +337,7 @@ export async function openEditor(root, materialId, hooks) {
 
   // ---------- render ----------
   function drawPage(c, pg, ink, v, isCur) {
+    const base = baseInk?.get(pg.id);
     c.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
     c.save(); c.shadowColor = 'rgba(0,0,0,.18)'; c.shadowBlur = 18 * dpr; c.shadowOffsetY = 3 * dpr; c.fillStyle = '#fff'; c.fillRect(0, 0, pg.w, pg.h); c.restore();
     c.save();
@@ -328,19 +348,17 @@ export async function openEditor(root, materialId, hooks) {
       if (b?.canvas) { const r = b.rect; c.drawImage(b.canvas, r[0], r[1], r[2] - r[0], r[3] - r[1]); }
       if (isCur && tile && tile.pageId === pg.id) { const r = tile.rect; c.drawImage(tile.canvas, r[0], r[1], r[2] - r[0], r[3] - r[1]); }
     }
-    if (ink.length) {
-      if (isCur) {
-        const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
-        paintLayer(c, ink, (s) => { geom(s); const b = s.box; return !hidden.has(s.id) && b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; });
-      } else paintLayer(c, ink);
-    }
+    const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
+    const inView = (s) => { geom(s); const b = s.box; return b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; };
+    if (base?.length) paintLayer(c, base, isCur ? inView : null); // 範本（唯讀）在下
+    if (ink.length) paintLayer(c, ink, isCur ? (s) => !hidden.has(s.id) && inView(s) : null);
     c.restore();
   }
   function drawScene() {
     const c = sctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, scene.width, scene.height);
     drawPage(c, page, strokes, { x: view.x + swipeDx, y: view.y, k: view.k }, true);
     if (swipeDx) {
-      const nb = m.pages[pageIdx + (swipeDx < 0 ? 1 : -1)];
+      const nb = pages[pageIdx + (swipeDx < 0 ? 1 : -1)];
       if (nb) {
         const f = fitView(nb);
         drawPage(c, nb, inkMap.get(nb.id) || [], { x: f.x + swipeDx + (swipeDx < 0 ? W : -W), y: f.y, k: f.k }, false);
@@ -444,31 +462,31 @@ export async function openEditor(root, materialId, hooks) {
     drawing = null; erasing = null; lasso = null; moving = null; hover = null;
   }
   function setPage(i) {
-    i = Math.max(0, Math.min(m.pages.length - 1, i));
+    i = Math.max(0, Math.min(pages.length - 1, i));
     flush();
     clearSel(); cancelInput(); cancelHold(); closeRing();
     if (tile) { freeCanvas(tile.canvas); tile = null; }
     cancelRender(tileJob); tileJob = null;
-    pageIdx = i; page = m.pages[i];
+    pageIdx = i; page = pages[i];
     bindPage();
     swipeDx = 0;
     fit();
     ensureBase(page); preloadNeighbors();
-    m.lastPageId = page.id; saveMeta(false);
+    owner.lastPageId = page.id; saveMeta(false);
     sidebar.setCurrent(page.id);
     ui();
   }
   /** 帶動畫翻頁：dir = 1 下一頁、-1 上一頁 */
   function flip(dir) {
     const to = pageIdx + dir;
-    if (to < 0 || to >= m.pages.length) { animateView(settleTarget(), 180); return; }
+    if (to < 0 || to >= pages.length) { animateView(settleTarget(), 180); return; }
     finishAnim();
     clearSel();
     const f = fitView(page);
     animateView({ ...f, dx: -dir * W }, 220, () => setPage(to));
   }
   function goTo(id) {
-    const i = m.pages.findIndex((p) => p.id === id);
+    const i = pages.findIndex((p) => p.id === id);
     if (i >= 0 && i !== pageIdx) setPage(i);
   }
 
@@ -555,7 +573,7 @@ export async function openEditor(root, materialId, hooks) {
       }
       if (gesture.mode === 'swipe') {
         let dx = gesture.dx0 + c[0] - gesture.c0[0];
-        const hasNb = m.pages[pageIdx + (dx < 0 ? 1 : -1)];
+        const hasNb = pages[pageIdx + (dx < 0 ? 1 : -1)];
         if (!hasNb) dx *= .3;
         swipeDx = dx; sceneDirty = true; placeSel();
         return;
@@ -573,8 +591,8 @@ export async function openEditor(root, materialId, hooks) {
       const h = g.hist, a = h[0], b = h[h.length - 1];
       const vx = (b[1] - a[1]) / Math.max(1, b[0] - a[0]); // 最近幾次移動的水平速度 px/ms
       const thr = W * .18;
-      if ((swipeDx < -thr || (vx < -.45 && swipeDx < -20)) && m.pages[pageIdx + 1]) { flip(1); return; }
-      if ((swipeDx > thr || (vx > .45 && swipeDx > 20)) && m.pages[pageIdx - 1]) { flip(-1); return; }
+      if ((swipeDx < -thr || (vx < -.45 && swipeDx < -20)) && pages[pageIdx + 1]) { flip(1); return; }
+      if ((swipeDx > thr || (vx > .45 && swipeDx > 20)) && pages[pageIdx - 1]) { flip(-1); return; }
     }
     animateView(settleTarget(), 200);
   }
@@ -802,16 +820,21 @@ export async function openEditor(root, materialId, hooks) {
     const s = stack();
     $('undo').disabled = !s.u.length;
     $('redo').disabled = !s.r.length;
-    $('pg-num').textContent = `${pageIdx + 1} / ${m.pages.length}`;
+    $('pg-num').textContent = `${pageIdx + 1} / ${pages.length}`;
     $('pg-prev').disabled = pageIdx === 0;
-    $('pg-next').disabled = pageIdx >= m.pages.length - 1;
+    $('pg-next').disabled = pageIdx >= pages.length - 1;
     $('b-side').classList.toggle('on', !side.hidden);
-    $('p-up').disabled = pageIdx === 0;
-    $('p-down').disabled = pageIdx >= m.pages.length - 1;
-    $('p-del').disabled = m.pages.length <= 1;
+    $('p-up').disabled = !!lesson || pageIdx === 0;
+    $('p-down').disabled = !!lesson || pageIdx >= pages.length - 1;
+    $('p-del').disabled = lesson ? !isLessonPage(page) : m.pages.length <= 1;
+    $('p-add').title = lesson ? '插入只屬於本班的空白頁' : '在這頁後面插入空白頁';
     if ($('panel').classList.contains('open')) {
       const kb = (JSON.stringify(strokes.map(toData)).length / 1024).toFixed(1);
-      $('stats').textContent = `${strokes.length} 筆畫 · 約 ${kb} KB`;
+      $('stats').textContent = `${lesson ? '本班 ' : ''}${strokes.length} 筆畫 · 約 ${kb} KB`;
+      $('o-clear').textContent = lesson ? '清除本班此頁筆跡' : '清除此頁筆跡';
+      $('note').textContent = lesson
+        ? `上課模式：寫在「${cls.name}」自己的圖層，範本筆跡在下面、不會被擦到。PDF 原檔不會被修改。`
+        : '備課模式：寫在範本上，所有班級都看得到。PDF 原檔不會被修改，資料只存在這台裝置。';
       $('o-bg-row').hidden = page.type !== 'blank';
       root.querySelectorAll('#o-bg button').forEach((b) => b.classList.toggle('on', b.dataset.v === page.bg));
       $('o-pencil').checked = prefs.pencilOnly;
@@ -839,8 +862,9 @@ export async function openEditor(root, materialId, hooks) {
   $('o-hand').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; prefs.hand = b.dataset.v; savePrefs(prefs); ui(); };
   $('o-bg').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || page.type !== 'blank') return;
-    page.bg = b.dataset.v; sceneDirty = true; ui(); saveMeta(true); sidebar.invalidate(page.id);
-    if (pageIdx === 0) coverDirty = true;
+    page.bg = b.dataset.v; sceneDirty = true; ui(); sidebar.invalidate(page.id);
+    if (isLessonPage(page) || !lesson) saveMeta(true); else { materialDirty = true; flush(); }
+    if (m.pages[0] === page) coverDirty = true;
   };
   $('o-clear').onclick = () => { if (!strokes.length) return; clearSel(); commit({ rm: strokes.slice(), add: [] }); closePanel(); };
   $('b-home').onclick = () => hooks.onExit();
@@ -848,9 +872,11 @@ export async function openEditor(root, materialId, hooks) {
   // ---------- 頁面縮圖與頁面操作 ----------
   const sidebar = createSidebar({
     root: side, list: $('thumbs'),
-    pages: () => m.pages, ink: (id) => inkMap.get(id) || [], current: () => page.id,
+    pages: () => pages, current: () => page.id,
+    ink: (id) => (baseInk ? [...(baseInk.get(id) || []), ...(inkMap.get(id) || [])] : inkMap.get(id) || []),
+    mark: (p) => isLessonPage(p),
     go: goTo,
-    move: (from, to) => movePage(from, to),
+    move: (from, to) => { if (lesson) { toast('上課模式不能調整範本頁序，請回到備課模式'); return; } movePage(from, to); },
   });
   function toggleSide(show = side.hidden) {
     if (show) sidebar.show(); else sidebar.hide();
@@ -864,49 +890,157 @@ export async function openEditor(root, materialId, hooks) {
   }
   $('b-side').onclick = () => toggleSide();
   function afterPagesChanged() {
-    coverDirty = true;
+    pages = store.mergePages(m, lesson);
+    pageIdx = pages.indexOf(page);
+    if (!lesson) coverDirty = true;
     saveMeta(true);
     sidebar.render(); sidebar.setCurrent(page.id);
     ui();
   }
   function movePage(from, to) {
-    if (from === to || to < 0 || to >= m.pages.length) return;
+    if (lesson || from === to || to < 0 || to >= m.pages.length) return;
     const [p] = m.pages.splice(from, 1);
     m.pages.splice(to, 0, p);
-    pageIdx = m.pages.indexOf(page);
     afterPagesChanged();
   }
   $('p-up').onclick = () => movePage(pageIdx, pageIdx - 1);
   $('p-down').onclick = () => movePage(pageIdx, pageIdx + 1);
   $('p-add').onclick = () => {
     const np = store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid');
-    m.pages.splice(pageIdx + 1, 0, np);
+    if (lesson) {
+      // 只屬於本班的頁：插在目前頁後面
+      if (isLessonPage(page)) {
+        np.afterId = page.afterId;
+        lesson.pages.splice(lesson.pages.indexOf(page) + 1, 0, np);
+      } else {
+        np.afterId = page.id;
+        const i = lesson.pages.findIndex((p) => p.afterId === page.id);
+        if (i >= 0) lesson.pages.splice(i, 0, np); else lesson.pages.push(np);
+      }
+    } else m.pages.splice(m.pages.indexOf(page) + 1, 0, np);
     afterPagesChanged();
     flip(1);
   };
   $('p-del').onclick = async () => {
-    if (m.pages.length <= 1) { toast('至少要保留一頁'); return; }
-    const ok = await confirmDialog({ title: `刪除第 ${pageIdx + 1} 頁？`, body: page.type === 'pdf' ? '這一頁和它上面的筆跡會從這份備課檔移除。PDF 原檔不受影響。' : '這一頁和它上面的筆跡會被刪除。', ok: '刪除', danger: true });
+    const own = isLessonPage(page);
+    if (lesson && !own) { toast('範本的頁面請在備課模式刪除；上課時只能刪除本班加的頁'); return; }
+    if (!lesson && m.pages.length <= 1) { toast('至少要保留一頁'); return; }
+    const body = own ? '這一頁是上課時為本班加的，頁面和上面的筆跡會被刪除。'
+      : page.type === 'pdf' ? '這一頁和它上面的筆跡（包含各班的上課筆跡）會從這份備課檔移除。PDF 原檔不受影響。'
+        : '這一頁和它上面的筆跡（包含各班的上課筆跡）會被刪除。';
+    const ok = await confirmDialog({ title: `刪除第 ${pageIdx + 1} 頁？`, body, ok: '刪除', danger: true });
     if (!ok || closed) return;
     const gone = page;
     const i = pageIdx;
-    m.pages.splice(i, 1);
-    inkMap.delete(gone.id); stacks.delete(gone.id); dirty.delete(gone.id);
+    if (own) lesson.pages.splice(lesson.pages.indexOf(gone), 1);
+    else m.pages.splice(m.pages.indexOf(gone), 1);
+    inkMap.delete(gone.id); baseInk?.delete(gone.id); stacks.delete(gone.id); dirty.delete(gone.id);
     const b = bases.get(gone.id); if (b) { cancelRender(b.job); freeCanvas(b.canvas); bases.delete(gone.id); }
-    coverDirty = true;
-    saving = saving.then(() => store.deletePageData(m, gone.id)).catch(console.error);
-    page = m.pages[Math.min(i, m.pages.length - 1)];
-    pageIdx = m.pages.indexOf(page);
+    if (!own) coverDirty = true;
+    saving = saving.then(() => store.deletePageData(m, gone.id, own ? lesson : undefined)).catch(console.error);
+    pages = store.mergePages(m, lesson);
     sidebar.render();
-    setPage(pageIdx);
+    setPage(Math.min(i, pages.length - 1));
     toast('已刪除頁面');
   };
+
+  // ---------- 備課／上課切換、存回範本 ----------
+  function ctxLabel() {
+    const b = $('b-ctx');
+    b.textContent = lesson ? cls.name : '備課';
+    b.classList.toggle('ctx-lesson', !!lesson);
+  }
+  async function newClass() {
+    const name = await promptDialog({ title: '新增班級', placeholder: '例如：三年二班', ok: '建立' });
+    if (!name) return null;
+    return store.createClass(name);
+  }
+  $('b-ctx').onclick = async () => {
+    closePanel();
+    const classes = await store.listClasses();
+    const items = [
+      { v: 'tpl', label: `${lesson ? '' : '✓ '}備課（範本，所有班共用）` },
+      ...classes.map((c) => ({ v: 'c:' + c.id, label: `${lesson && c.id === cls.id ? '✓ ' : ''}上課：${c.name}` })),
+      { v: 'new', label: '＋ 新增班級' },
+    ];
+    if (lesson) {
+      items.push({ v: 'back', label: '存回範本…' });
+      items.push({ v: 'wipe', label: '清空本班在這份教材的筆跡…', danger: true });
+    }
+    const v = await menuDialog({ title: lesson ? `上課中：${cls.name}` : '要寫在哪裡？', items });
+    if (!v || closed) return;
+    if (v === 'tpl') { if (lesson) hooks.onSwitch(null); return; }
+    if (v.startsWith('c:')) { const id = v.slice(2); if (!lesson || id !== cls.id) hooks.onSwitch(id); return; }
+    if (v === 'new') { const c = await newClass(); if (c && !closed) hooks.onSwitch(c.id); return; }
+    if (v === 'back') return saveBack();
+    if (v === 'wipe') return wipeLesson();
+  };
+
+  /** 把本班筆跡（與本班加的頁）移到範本 */
+  async function saveBack() {
+    const scope = await menuDialog({ title: '存回範本', items: [{ v: 'page', label: '只有這一頁' }, { v: 'all', label: '全部頁面' }] });
+    if (!scope || closed) return;
+    const targets = scope === 'page' ? [page] : pages.slice();
+    const n = targets.reduce((a, p) => a + (inkMap.get(p.id)?.length || 0), 0);
+    const own = targets.filter(isLessonPage);
+    if (!n && !own.length) { toast('沒有本班筆跡可以存回'); return; }
+    const ok = await confirmDialog({
+      title: '存回範本？',
+      body: `${n} 筆本班筆跡${own.length ? `與 ${own.length} 頁本班加的頁面` : ''}會移到範本，所有班級都看得到；本班畫面看起來不變。`,
+      ok: '存回範本',
+    });
+    if (!ok || closed) return;
+    clearSel(); cancelInput();
+    const lastAt = new Map(); // afterId -> 最後一個轉成範本的頁（維持原順序）
+    for (const p of targets) {
+      if (isLessonPage(p)) {
+        const anchor = lastAt.get(p.afterId) ?? p.afterId;
+        const at = anchor === null ? 0 : m.pages.findIndex((x) => x.id === anchor) + 1;
+        lesson.pages.splice(lesson.pages.indexOf(p), 1);
+        lastAt.set(p.afterId, p.id);
+        delete p.afterId;
+        m.pages.splice(at > 0 || anchor === null ? at : m.pages.length, 0, p);
+        materialDirty = true;
+      }
+      const mine = inkMap.get(p.id);
+      if (mine?.length) {
+        const base = baseInk.get(p.id) || [];
+        base.push(...mine); base.sort((a, b) => a.z - b.z);
+        baseInk.set(p.id, base);
+        inkMap.set(p.id, []);
+        dirtyBase.add(p.id); dirty.add(p.id);
+        if (m.pages[0]?.id === p.id) coverDirty = true;
+      }
+      stacks.delete(p.id);
+    }
+    if (materialDirty) coverDirty = true;
+    pages = store.mergePages(m, lesson);
+    pageIdx = pages.indexOf(page);
+    bindPage();
+    sceneDirty = liveDirty = true;
+    sidebar.render(); sidebar.setCurrent(page.id);
+    ui();
+    await flush();
+    toast('已存回範本');
+  }
+  async function wipeLesson() {
+    const ok = await confirmDialog({ title: `清空「${cls.name}」的筆跡？`, body: '這個班在這份教材每一頁上寫的筆跡都會刪除，本班加的頁面會保留成空白頁。範本不受影響。', ok: '清空', danger: true });
+    if (!ok || closed) return;
+    clearSel(); cancelInput();
+    for (const [pid, arr] of inkMap) if (arr.length) { inkMap.set(pid, []); dirty.add(pid); sidebar.invalidate(pid); }
+    stacks.clear();
+    bindPage();
+    sceneDirty = liveDirty = true; ui();
+    await flush();
+    toast('已清空本班筆跡');
+  }
 
   // ---------- 生命週期 ----------
   on(window, 'resize', () => { resize(); fit(); ensureBase(page); });
   on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { flushMeta(); flush(); } });
   on(window, 'pagehide', () => { flushMeta(); flush(); });
 
+  ctxLabel();
   resize();
   if (prefs.side) sidebar.show();
   setPage(pageIdx);
