@@ -14,7 +14,7 @@ const LAYER = store.LAYER_TEMPLATE;
 const PREF_KEY = 'ts-prefs-v1';
 
 function loadPrefs() {
-  const d = { pencilOnly: true, side: false, ring: true };
+  const d = { pencilOnly: true, side: false, ring: true, hand: 'right' };
   try { return { ...d, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return d; }
 }
 function savePrefs(p) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* ignore */ } }
@@ -53,15 +53,18 @@ const TEMPLATE = `
 <div id="selbar"><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
 <div id="ring" hidden aria-label="工具轉盤">
-  <button data-ring="pen" aria-label="原子筆">${ICONS.pen}</button>
-  <button data-ring="hl" aria-label="螢光筆">${ICONS.hl}</button>
+  <svg class="ring-band" aria-hidden="true"><path/></svg>
+  <button data-ring="pen" aria-label="原子筆">${ICONS.pen}<i></i></button>
+  <button data-ring="hl" aria-label="螢光筆">${ICONS.hl}<i></i></button>
   <button data-ring="eraser" aria-label="橡皮擦">${ICONS.eraser}</button>
   <button data-ring="lasso" aria-label="套索選取">${ICONS.lasso}</button>
+  <button data-ring="undo" aria-label="復原">${ICONS.undo}</button>
 </div>
 <div id="panel" role="dialog" aria-label="設定">
   <h2>設定</h2>
   <div class="row"><label for="o-pencil">只用 Apple Pencil 書寫<small>開啟時手指只負責拖動、縮放與翻頁，手掌碰到螢幕也不會畫出線</small></label><input type="checkbox" id="o-pencil"></div>
   <div class="row"><label for="o-ring">筆尖停住叫出工具轉盤<small>Pencil 點在畫面上不動約半秒，筆尖旁會出現工具轉盤；往要的工具滑過去放開，或放開後再點選</small></label><input type="checkbox" id="o-ring"></div>
+  <div class="row"><span>轉盤出現在筆尖的<small>右手寫字放左邊，才不會被手擋住</small></span><div class="seg" id="o-hand"><button data-v="right">左側</button><button data-v="left">右側</button></div></div>
   <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
   <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
   <p id="note">PDF 原檔不會被修改，筆跡存在獨立圖層。資料只存在這台裝置的瀏覽器裡。</p>
@@ -576,7 +579,7 @@ export async function openEditor(root, materialId, hooks) {
     if (hold && e.pointerId === hold.pid) cancelHold();
     if (ring && e.pointerId === ring.pid) {
       if (e.pointerType === 'pen') penActive = false;
-      if (e.type === 'pointerup' && ring.hi) { setTool(ring.hi); closeRing(); }
+      if (e.type === 'pointerup' && ring.hi) { const t = ring.hi; closeRing(); ringPick(t); }
       else { ring.pid = null; ringHighlight(null); } // 原地放開：轉盤留著讓你點選
       return;
     }
@@ -630,11 +633,13 @@ export async function openEditor(root, materialId, hooks) {
   const vary = $('vary');
   // ---------- 工具轉盤（筆尖停住叫出） ----------
   // 網頁收不到 Apple Pencil Pro 的按壓訊號，改用「筆尖點下後不動約半秒」叫出。
-  const HOLD_MS = 500, HOLD_SLOP = 4, RING_R = 74;
-  const RING_TOOLS = ['pen', 'hl', 'eraser', 'lasso']; // 上、右、下、左
+  const HOLD_MS = 500, HOLD_SLOP = 4;
+  // 弧形工具列（仿 Apple Pencil 工具盤）：以筆尖為圓心的 C 形弧，放在握筆手的另一側，由上往下排列
+  const RING_R = 92, RING_BAND = 58, RING_STEP = 34; // 半徑、弧帶寬、項目間隔角度
+  const RING_ITEMS = ['pen', 'hl', 'eraser', 'lasso', 'undo'];
   const ringEl = $('ring');
   let hold = null; // {pid, x, y, timer}
-  let ring = null; // {pid|null, cx, cy, hi}
+  let ring = null; // {pid|null, cx, cy, side, hi, angles}
   function startHold(e) {
     cancelHold();
     hold = { pid: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(holdFired, HOLD_MS) };
@@ -652,30 +657,58 @@ export async function openEditor(root, materialId, hooks) {
     openRing(h.x, h.y, h.pid);
   }
   function openRing(x, y, pid) {
-    const m2 = RING_R + 34;
-    const cx = Math.max(m2, Math.min(W - m2, x)), cy = Math.max(m2, Math.min(H - m2, y));
-    ring = { pid, cx, cy, hi: null };
+    const reach = RING_R + RING_BAND / 2 + 8;
+    // 右手：弧在筆尖左側；太靠邊時翻到另一側
+    let side = prefs.hand === 'left' ? 1 : -1;
+    if (side < 0 && x - reach < 8) side = 1;
+    else if (side > 0 && x + reach > W - 8) side = -1;
+    const cx = x, cy = Math.max(reach * .85, Math.min(H - reach * .85, y));
+    const n = RING_ITEMS.length, span = (n - 1) * RING_STEP;
+    // 角度（螢幕座標，0 = 右、90 = 下）。左側弧以 180° 為中心，由上而下排列
+    const mid = side < 0 ? 180 : 0;
+    const angles = RING_ITEMS.map((_, i) => side < 0 ? mid + span / 2 - i * RING_STEP : mid - span / 2 + i * RING_STEP);
+    ring = { pid, cx, cy, side, hi: null, angles };
     ringEl.style.left = cx + 'px'; ringEl.style.top = cy + 'px';
+    ringEl.style.setProperty('--ox', (side < 0 ? 100 : 0) + '%');
+    // 弧帶
+    const rad = (d) => d * Math.PI / 180, pad = RING_STEP / 2 + 4;
+    const a0 = rad(angles[0] + (side < 0 ? pad : -pad)), a1 = rad(angles[n - 1] - (side < 0 ? pad : -pad));
+    const S = (RING_R + RING_BAND) * 2, o = S / 2;
+    const svg = ringEl.querySelector('svg');
+    svg.setAttribute('viewBox', `0 0 ${S} ${S}`); svg.style.width = svg.style.height = S + 'px';
+    svg.style.left = svg.style.top = -o + 'px';
+    svg.querySelector('path').setAttribute('d', `M${o + Math.cos(a0) * RING_R},${o + Math.sin(a0) * RING_R}A${RING_R},${RING_R} 0 0 ${side < 0 ? 0 : 1} ${o + Math.cos(a1) * RING_R},${o + Math.sin(a1) * RING_R}`);
+    svg.querySelector('path').style.strokeWidth = RING_BAND;
     ringEl.querySelectorAll('[data-ring]').forEach((b, i) => {
-      const a = (i * 90 - 90) * Math.PI / 180;
+      const a = rad(angles[i]);
       b.style.transform = `translate(${Math.cos(a) * RING_R}px, ${Math.sin(a) * RING_R}px)`;
       b.classList.toggle('on', b.dataset.ring === tool);
+      const dot = b.querySelector('i');
+      if (dot) dot.style.background = PALETTE[b.dataset.ring][cur[b.dataset.ring].c];
     });
+    ringEl.querySelector('[data-ring="undo"]').disabled = !stack().u.length;
     ringEl.hidden = false;
     ringHighlight(null);
   }
   function closeRing() { ring = null; ringEl.hidden = true; }
   function ringHover(x, y) {
-    const dx = x - ring.cx, dy = y - ring.cy;
-    if (Math.hypot(dx, dy) < 26) { ringHighlight(null); return; }
-    const deg = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 45 + 360) % 360; // 0 = 上方扇區起點
-    ringHighlight(RING_TOOLS[Math.floor(deg / 90)]);
+    const dx = x - ring.cx, dy = y - ring.cy, r = Math.hypot(dx, dy);
+    if (r < RING_R - RING_BAND) { ringHighlight(null); return; }
+    const deg = Math.atan2(dy, dx) * 180 / Math.PI;
+    let best = null, bd = RING_STEP / 2 + 6;
+    ring.angles.forEach((a, i) => { const d = Math.abs(((deg - a) % 360 + 540) % 360 - 180); if (d < bd) { bd = d; best = RING_ITEMS[i]; } });
+    if (best === 'undo' && !stack().u.length) best = null;
+    ringHighlight(best);
   }
   function ringHighlight(t) {
     if (ring) ring.hi = t;
     ringEl.querySelectorAll('[data-ring]').forEach((b) => b.classList.toggle('hi', b.dataset.ring === t));
   }
-  ringEl.querySelectorAll('[data-ring]').forEach((b) => (b.onclick = () => { setTool(b.dataset.ring); closeRing(); }));
+  function ringPick(t) { if (t === 'undo') undo(); else setTool(t); }
+  ringEl.querySelectorAll('[data-ring]').forEach((b) => (b.onclick = () => {
+    if (b.dataset.ring === 'undo') { undo(); ringEl.querySelector('[data-ring="undo"]').disabled = !stack().u.length; return; } // 點復原：轉盤留著可連點
+    setTool(b.dataset.ring); closeRing();
+  }));
 
   function setTool(t) { if (t !== 'lasso') clearSel(); tool = t; hover = null; liveDirty = true; ui(); }
   root.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
@@ -709,6 +742,7 @@ export async function openEditor(root, materialId, hooks) {
       root.querySelectorAll('#o-bg button').forEach((b) => b.classList.toggle('on', b.dataset.v === page.bg));
       $('o-pencil').checked = prefs.pencilOnly;
       $('o-ring').checked = prefs.ring;
+      root.querySelectorAll('#o-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === prefs.hand));
     }
   }
   on(vary, 'click', (e) => {
@@ -728,6 +762,7 @@ export async function openEditor(root, materialId, hooks) {
   $('more').onclick = () => { panel.classList.toggle('open'); ui(); };
   $('o-pencil').onchange = (e) => { prefs.pencilOnly = e.target.checked; savePrefs(prefs); };
   $('o-ring').onchange = (e) => { prefs.ring = e.target.checked; savePrefs(prefs); };
+  $('o-hand').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; prefs.hand = b.dataset.v; savePrefs(prefs); ui(); };
   $('o-bg').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || page.type !== 'blank') return;
     page.bg = b.dataset.v; sceneDirty = true; ui(); saveMeta(true); sidebar.invalidate(page.id);
