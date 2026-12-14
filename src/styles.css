@@ -18,8 +18,10 @@ button:disabled{opacity:.3;cursor:default}
 .sep{width:1px;height:28px;background:var(--line);margin:0 4px}
 #vary{display:flex;align-items:center;gap:2px}
 .sw{min-width:36px;width:36px}
-.sw i{display:block;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
-.sw.on{background:none}.sw.on i{box-shadow:0 0 0 2px var(--bar),0 0 0 4px var(--acc)}
+/* 色票：白色底盤 + 灰色外框；選中時外框換成強調色。黑色在深色背景或反白按鈕上也看得清楚 */
+:root{--swatch-plate:0 0 0 2.5px #fff,0 0 0 3.5px rgba(0,0,0,.28);--swatch-on:0 0 0 2.5px #fff,0 0 0 5px var(--acc)}
+.sw i{display:block;width:22px;height:22px;border-radius:50%;box-shadow:var(--swatch-plate)}
+.sw.on{background:none}.sw.on i{box-shadow:var(--swatch-on)}
 .sz{min-width:36px;width:36px}.sz i{display:block;border-radius:50%;background:currentColor}
 .sz.on{background:none;color:var(--acc)}
 .seg{display:flex;background:var(--line);border-radius:11px;padding:2px}
@@ -110,17 +112,19 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 #ring .ring-band path{fill:none;stroke:var(--bar);stroke-linecap:round}
 #ring button{position:absolute;left:-23px;top:-23px;width:46px;height:46px;min-width:0;padding:0;border-radius:50%;pointer-events:auto;color:var(--ink);transition:background .08s,color .08s,transform .16s ease-out;animation:ring-in .16s ease-out}
 #ring button svg{width:24px;height:24px}
-#ring button i{position:absolute;right:5px;bottom:5px;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 2px var(--bar)}
+#ring button i{position:absolute;right:4px;bottom:4px;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 2px #fff,0 0 0 3px rgba(0,0,0,.3)}
 #ring button.on{background:var(--on);color:var(--onink)}
 #ring button.hi{background:var(--acc);color:#fff}
 #ring button:disabled{opacity:.3}
-#ring .ring-color{display:block;width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+#ring .ring-color{display:block;width:24px;height:24px;border-radius:50%;box-shadow:var(--swatch-plate)}
 #ring .ring-size{display:block;border-radius:50%;background:currentColor}
 #ring .ring-sub,#ring .ring-opts{position:absolute;left:0;top:0;width:0;height:0}
 #ring .ring-opts button{left:-21px;top:-21px;width:42px;height:42px}
-#ring .ring-opts button.on{background:none;box-shadow:inset 0 0 0 2.5px var(--acc)}
+#ring .ring-opts button.on{background:none}
+#ring .ring-opts button.on .ring-color{box-shadow:var(--swatch-on)}
+#ring .ring-opts button.on:has(.ring-size){box-shadow:inset 0 0 0 2.5px var(--acc)}
 #ring .ring-opts button.on .ring-size{background:var(--acc)}
 #ring .ring-opts button.hi{background:var(--acc)}
-#ring .ring-opts button.hi .ring-color{box-shadow:0 0 0 2px #fff}
+#ring .ring-opts button.hi .ring-color{box-shadow:0 0 0 2.5px #fff,0 0 0 4px rgba(0,0,0,.2)}
 @keyframes ring-in{from{opacity:0;scale:.7}to{opacity:1;scale:1}}
 @media(prefers-reduced-motion:reduce){#ring .ring-band,#ring button{animation:none;transition:none}}
