@@ -128,3 +128,20 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 #ring .ring-opts button.hi .ring-color{box-shadow:0 0 0 2.5px #fff,0 0 0 4px rgba(0,0,0,.2)}
 @keyframes ring-in{from{opacity:0;scale:.7}to{opacity:1;scale:1}}
 @media(prefers-reduced-motion:reduce){#ring .ring-band,#ring button{animation:none;transition:none}}
+
+/* ---------- 備課範本／班級上課 ---------- */
+.mode-chip{display:flex;align-items:center;gap:4px;padding:0 10px 0 8px;font-size:14px;font-weight:600;max-width:150px}
+.mode-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mode-chip svg{flex:none;width:22px;height:22px}
+.mode-chip.lesson{background:var(--acc);color:#fff}
+.card-cls{display:flex;flex-wrap:wrap;gap:6px;margin-top:-2px}
+.chip{height:32px;min-width:0;padding:0 12px;border-radius:16px;font-size:13px;font-weight:600;background:var(--bar);box-shadow:0 0 0 1px var(--line)}
+.chip-add{display:inline-flex;gap:2px;padding:0 10px 0 6px;color:var(--mute);font-weight:500;background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.chip-add svg{width:18px;height:18px}
+.chip-add span:empty{display:none}
+.chip-add:has(span:empty){padding:0 7px}
+.btn-cur{box-shadow:0 0 0 2px var(--acc);font-weight:600}
+.dlg-menu{max-height:min(60vh,460px);overflow-y:auto;padding:2px}
+@media (max-width:900px){.mode-chip{max-width:110px;padding:0 6px}}
+#o-save-row>span{flex:1}
+#o-save button{white-space:nowrap}

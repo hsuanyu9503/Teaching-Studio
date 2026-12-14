@@ -2,6 +2,7 @@ import './styles.css';
 import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';
 import { toast } from './ui/dialog.js';
+import { lessonFor } from './lib/store.js';
 
 const app = document.getElementById('app');
 let closeCurrent = null;
@@ -11,16 +12,24 @@ let routing = Promise.resolve();
 function route() {
   routing = routing.then(async () => {
     if (closeCurrent) { const c = closeCurrent; closeCurrent = null; await c(); }
-    const id = location.hash.startsWith('#m-') ? decodeURIComponent(location.hash.slice(3)) : null;
+    const h = location.hash;
+    const id = h.startsWith('#m-') ? decodeURIComponent(h.slice(3)) : null;
+    const lessonId = h.startsWith('#l-') ? decodeURIComponent(h.slice(3)) : null;
     try {
-      if (id) closeCurrent = await openEditor(app, id, { onExit: () => go('') });
-      else closeCurrent = await openLibrary(app, { open: (mid) => go('m-' + encodeURIComponent(mid)) });
+      if (id || lessonId) closeCurrent = await openEditor(app, id, { lessonId, onExit: () => go(''), openTemplate, openClass });
+      else closeCurrent = await openLibrary(app, { open: openTemplate, openLesson, openClass });
     } catch (e) {
       console.error(e);
       toast(e?.message || String(e), 5000);
-      if (id) go('');
+      if (id || lessonId) go('');
     }
   });
+}
+// #m-<materialId> 備課範本；#l-<lessonId> 某班的上課紀錄
+const openTemplate = (mid) => go('m-' + encodeURIComponent(mid));
+const openLesson = (lid) => go('l-' + encodeURIComponent(lid));
+async function openClass(mid, classId) {
+  try { openLesson((await lessonFor(mid, classId)).id); } catch (e) { console.error(e); toast(e?.message || String(e), 5000); }
 }
 function go(h) {
   if (location.hash.slice(1) === h) { route(); return; }

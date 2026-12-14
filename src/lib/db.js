@@ -3,7 +3,7 @@
 // 資料結構說明請看 docs/ARCHITECTURE.md。
 
 const DB_NAME = 'teaching-studio';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 /** @type {Promise<IDBDatabase>|null} */
 let dbp = null;
@@ -25,6 +25,13 @@ export function openDB() {
       if (!db.objectStoreNames.contains('ink')) {
         const s = db.createObjectStore('ink', { keyPath: ['materialId', 'layerId', 'pageId'] });
         s.createIndex('materialId', 'materialId');
+      }
+      // v2 班級與上課紀錄
+      if (!db.objectStoreNames.contains('classes')) db.createObjectStore('classes', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('lessons')) {
+        const s = db.createObjectStore('lessons', { keyPath: 'id' });
+        s.createIndex('materialId', 'materialId');
+        s.createIndex('classId', 'classId');
       }
     };
     req.onsuccess = () => {

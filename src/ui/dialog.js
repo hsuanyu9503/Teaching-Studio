@@ -39,9 +39,9 @@ export function promptDialog({ title, value = '', ok = '確定', placeholder = '
 }
 
 /** 動作清單（例如教材卡片的選單） @returns {Promise<string|null>} */
-export function menuDialog({ title, items }) {
-  return open(`<h2>${esc(title)}</h2><div class="dlg-menu">${items.map((it) => `<button class="btn ${it.danger ? 'btn-danger' : ''}" data-v="${esc(it.v)}">${esc(it.label)}</button>`).join('')}
-    <button class="btn" data-v="">取消</button></div>`,
+export function menuDialog({ title, items, note = '', cancel = '取消' }) {
+  return open(`<h2>${esc(title)}</h2>${note ? `<p>${esc(note)}</p>` : ''}<div class="dlg-menu">${items.map((it) => `<button class="btn ${it.danger ? 'btn-danger' : ''}${it.on ? ' btn-cur' : ''}" data-v="${esc(it.v)}"${it.on ? ' aria-current="true"' : ''}>${esc(it.label)}</button>`).join('')}
+    <button class="btn" data-v="">${esc(cancel)}</button></div>`,
   (w, close) => { w.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => close(b.dataset.v || null))); });
 }
 

@@ -7,7 +7,7 @@ const THUMB_W = 132;
  * @param {{
  *  root:HTMLElement, list:HTMLElement,
  *  pages:()=>any[], ink:(id:string)=>any[], current:()=>string,
- *  go:(id:string)=>void, move:(from:number,to:number)=>void,
+ *  go:(id:string)=>void, move:(from:number,to:number)=>void, canMove?:()=>boolean,
  * }} o
  */
 export function createSidebar(o) {
@@ -86,6 +86,7 @@ export function createSidebar(o) {
   });
   function startDrag() {
     if (!press || press.moved) return;
+    if (o.canMove && !o.canMove()) return;
     press.drag = true;
     try { list.setPointerCapture(press.pid); } catch { /* ignore */ }
     press.el.classList.add('dragging');

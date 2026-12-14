@@ -13,8 +13,8 @@
 
 ```
 index.html                 進入點（PWA manifest 由 vite-plugin-pwa 產生）
-src/main.js                路由（#m-<id> 開教材，否則教材庫）、Service Worker 註冊
-src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink）
+src/main.js                路由（#m-<id> 備課範本、#l-<lessonId> 某班上課紀錄，否則教材庫）、Service Worker 註冊
+src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink / classes / lessons）
 src/lib/store.js           備課檔的讀寫、PDF 匯入、刪除
 src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
@@ -22,7 +22,8 @@ src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freeha
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
 src/editor/sidebar.js      頁面縮圖側欄：跳頁、長按拖曳排序
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
-src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除
+src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除、各班上課紀錄入口
+src/lessons/classpick.js   班級選擇與管理對話框
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -34,7 +35,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 空白頁預設 1600 × 1000；在某頁後面插入空白頁時，沿用該頁的尺寸。
 - 筆畫點以世界座標存（小數兩位），與螢幕解析度、縮放無關。投影端、縮圖、匯出都直接用同一份資料重畫。
 
-## 資料結構（IndexedDB `teaching-studio`，版本 1）
+## 資料結構（IndexedDB `teaching-studio`，版本 2）
 
 ### `materials`：備課範本（keyPath `id`）
 
@@ -74,16 +75,33 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 一頁、一個圖層一筆紀錄；寫完一筆約 0.4 秒後只存那一頁，存檔量小。
 - 筆畫 `id` 是全域唯一字串、`z` 以時間為主並單調遞增，之後多裝置同步或即時投影時可以直接合併。
 - **圖層 `layerId`**
-  - `tpl`：範本本身的筆跡（本次實作的唯一圖層）
-  - `lesson:<lessonId>`：（之後）某個班級上課時的筆跡
+  - `tpl`：範本本身的筆跡
+  - `lesson:<lessonId>`：某個班級上課時的筆跡
   - `private:<...>`：（之後）老師專用圖層，不送到投影端
   - 遮罩揭曉也會是一個圖層（遮罩形狀 + 是否已揭開）
 
-## 之後的擴充（本次未實作，但資料結構已預留）
+### `classes`：班級（keyPath `id`，版本 2 新增）
+
+```js
+{ id, name, createdAt, updatedAt }
+```
+
+### `lessons`：上課紀錄（keyPath `id`，index `materialId`、`classId`，版本 2 新增）
+
+```js
+{ id, materialId, classId, createdAt, updatedAt, lastPageId }
+```
+
+- 一個班在一份教材上只有一筆上課紀錄，下次上課接著寫（`store.lessonFor`）。
+- 上課畫面 = 範本圖層 `tpl`（唯讀，畫在下面）+ 班級圖層 `lesson:<id>`（只寫入這層）。橡皮擦、套索只作用在班級圖層。
+- 頁面以範本為準：上課模式停用插入、刪除、排序頁面與改背景。範本刪頁時，各班該頁筆跡一起刪除。
+- **存回範本**：把班級圖層的筆畫「搬」進 `tpl`（依 `z` 合併，筆畫 id 不變），班級圖層清空，同一筆不會重複出現。可選這一頁或整份。
+- 刪除班級會刪掉它所有上課紀錄與筆跡；刪除教材會刪掉它的所有上課紀錄。
+
+## 之後的擴充（尚未實作，但資料結構已預留）
 
 | 功能 | 規劃 |
 | --- | --- |
-| 班級紀錄 | 新增 `classes`（班級）與 `lessons`（某班使用某份範本的上課紀錄：`{id, materialId, classId, createdAt}`）兩個 store。上課時畫面 = 範本圖層 `tpl` + 該班圖層 `lesson:<id>`，只寫入班級圖層。「存回範本」= 把班級圖層的筆畫複製到 `tpl`。頁面增刪以範本為準。 |
 | 雲端同步 | Google 登入後同步到 `appDataFolder`：教材 JSON、每頁筆跡 JSON、原始 PDF。以 `updatedAt` 和筆畫 id 合併。 |
 | 匯出 | PDF（原檔頁面 + 筆跡向量）與完整備份檔（zip：materials / ink / files）。 |
 | 投影端 | 乾淨的唯讀頁面，不顯示工具面板。Firebase Realtime Database 只傳「目前教材、頁面 id、筆畫增刪」；PDF 由投影端自己從雲端硬碟讀取。老師專用圖層不送出。 |
