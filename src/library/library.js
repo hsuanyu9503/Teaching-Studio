@@ -1,7 +1,8 @@
 // 教材庫：列出備課檔、匯入 PDF、新增空白筆記、重新命名、刪除。
 import * as store from '../lib/store.js';
 import { makeCover } from '../editor/pagepaint.js';
-import { confirmDialog, promptDialog, menuDialog, toast, hideToast } from '../ui/dialog.js';
+import { confirmDialog, promptDialog, menuDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
+import { closeAll } from '../pdf/pdf.js';
 import { ICONS } from '../ui/icons.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -17,6 +18,8 @@ export async function openLibrary(root, hooks) {
   <header class="lib-head">
     <h1>教材庫</h1>
     <div class="lib-act">
+      <button class="btn" id="l-backup">${ICONS.archive}<span>備份</span></button>
+      <input id="l-restore" type="file" accept=".zip,application/zip" hidden>
       <button class="btn" id="l-classes">${ICONS.users}<span>班級</span></button>
       <button class="btn" id="l-blank">${ICONS.plus}<span>空白筆記</span></button>
       <button class="btn btn-main" id="l-import">${ICONS.file}<span>匯入 PDF</span></button>
@@ -24,7 +27,7 @@ export async function openLibrary(root, hooks) {
     </div>
   </header>
   <main id="l-grid" class="lib-grid" aria-live="polite"></main>
-  <p class="lib-foot">備課檔存在這台裝置的瀏覽器裡。請把 Teaching Studio 加到主畫面使用，資料才不會被 Safari 自動清除。</p>`;
+  <p class="lib-foot">備課檔存在這台裝置的瀏覽器裡。請把 Teaching Studio 加到主畫面使用，資料才不會被 Safari 自動清除，並定期按「備份」把備份檔存到「檔案」或雲端。<span id="l-last"></span></p>`;
   const grid = root.querySelector('#l-grid');
   const urls = [];
   let closed = false;
@@ -72,8 +75,22 @@ export async function openLibrary(root, hooks) {
         { v: 'open', label: '備課（編輯範本）' },
         ...classes.map((c) => ({ v: 'c:' + c.id, label: `上課：${c.name}${has.has(c.id) ? '（接續上次）' : ''}` })),
         { v: 'newc', label: '＋ 新增班級並上課' },
+        { v: 'export', label: '匯出 PDF…' },
         { v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除', danger: true },
       ] });
+      if (v === 'export') {
+        const withRec = classes.filter((c) => has.has(c.id));
+        let cid = null;
+        if (withRec.length) {
+          const w = await menuDialog({ title: '匯出哪一份？', items: [
+            { v: 'tpl', label: '範本（備課筆跡）' },
+            ...withRec.map((c) => ({ v: 'c:' + c.id, label: `${c.name} 的上課紀錄` })),
+          ] });
+          if (!w) return;
+          cid = w === 'tpl' ? null : w.slice(2);
+        }
+        await exportPdfUI(id, cid);
+      }
       if (v === 'open') hooks.open(id);
       if (v?.startsWith('c:')) hooks.open(id, v.slice(2));
       if (v === 'newc') {
@@ -90,6 +107,65 @@ export async function openLibrary(root, hooks) {
       }
     }
   });
+
+  async function exportPdfUI(id, cid) {
+    toast('正在匯出 PDF…', 0);
+    try {
+      const { exportPdf } = await import('../export/pdfexport.js');
+      const r = await exportPdf(id, cid, (d, n) => toast(`正在匯出 PDF… ${d} / ${n} 頁`, 0));
+      hideToast();
+      await saveFileDialog({ title: 'PDF 已完成', ...r });
+    } catch (e) { console.error(e); toast('匯出失敗：' + (e?.message || e), 6000); }
+    finally { closeAll(); }
+  }
+
+  function showLast() {
+    import('../export/backup.js').then(({ lastBackupAt }) => {
+      const t = lastBackupAt(); const el = root.querySelector('#l-last'); if (!el) return;
+      el.innerHTML = t ? `<br>上次備份：<b>${fmtDate(t)}</b>` : '<br><b>還沒有備份過。</b>';
+    });
+  }
+  showLast();
+
+  // 備份與還原
+  const restoreInput = root.querySelector('#l-restore');
+  root.querySelector('#l-backup').onclick = async () => {
+    const v = await menuDialog({ title: '備份', items: [
+      { v: 'out', label: '匯出備份檔（所有教材、班級與筆跡）' },
+      { v: 'in', label: '從備份檔還原…' },
+    ] });
+    if (v === 'in') restoreInput.click();
+    if (v !== 'out') return;
+    toast('正在產生備份檔…', 0);
+    try {
+      const bk = await import('../export/backup.js');
+      const r = await bk.exportBackup((s) => toast(s, 0));
+      hideToast();
+      const ok = await saveFileDialog({ title: '備份檔已完成', body: `${r.counts.materials} 份教材、${r.counts.classes} 個班級。請存到「檔案」、iCloud 或 Google 雲端硬碟。`, blob: r.blob, filename: r.filename });
+      if (ok) { bk.markBackedUp(); showLast(); }
+    } catch (e) { console.error(e); toast('備份失敗：' + (e?.message || e), 6000); }
+  };
+  restoreInput.onchange = async () => {
+    const f = restoreInput.files?.[0]; restoreInput.value = '';
+    if (!f) return;
+    try {
+      toast('正在讀取備份檔…', 0);
+      const bk = await import('../export/backup.js');
+      const b = await bk.readBackup(f);
+      hideToast();
+      const s = b.summary;
+      const ok = await confirmDialog({
+        title: `還原 ${s.materials} 份教材、${s.classes} 個班級？`,
+        body: `備份時間：${fmtDate(s.exportedAt)}。備份裡的教材會加入教材庫；這台裝置上原有、備份裡沒有的教材不受影響。${s.overwrite ? `其中 ${s.overwrite} 份已存在，會以備份的內容取代。` : ''}`,
+        ok: '還原',
+      });
+      if (!ok) return;
+      toast('正在還原…', 0);
+      await b.restore((t) => toast(t, 0));
+      toast('還原完成');
+      render();
+    } catch (e) { console.error(e); toast('無法還原：' + (e?.message || e), 6000); }
+  };
 
   // 班級管理：新增、重新命名、刪除
   root.querySelector('#l-classes').onclick = async () => {

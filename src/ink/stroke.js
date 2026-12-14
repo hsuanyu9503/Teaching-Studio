@@ -37,11 +37,32 @@ export const inPoly = (x, y, poly) => { let c = false; for (let i = 0, j = poly.
 export function ptsOf(st) { const a = []; for (let i = 0; i < st.p.length; i += 3) a.push([st.p[i], st.p[i + 1], st.p[i + 2]]); return a; }
 export function bbox(st) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < st.p.length; i += 3) { const x = st.p[i], y = st.p[i + 1]; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; } const m = st.s; return [x0 - m, y0 - m, x1 + m, y1 + m]; }
 export const penOpts = (size, last) => ({ size, thinning: .32, smoothing: .6, streamline: .28, simulatePressure: false, last, start: { taper: 0, cap: true }, end: { taper: 0, cap: true } });
-export function outlinePath(o) {
+/** perfect-freehand 外框 → SVG path 字串（畫面與匯出 PDF 共用，確保一模一樣） */
+export function outlineD(o) {
   const n = o.length; if (n < 3) return null;
   let d = `M${o[0][0].toFixed(2)},${o[0][1].toFixed(2)}Q`;
   for (let i = 0; i < n; i++) { const a = o[i], b = o[(i + 1) % n]; d += `${a[0].toFixed(2)},${a[1].toFixed(2)} ${((a[0] + b[0]) / 2).toFixed(2)},${((a[1] + b[1]) / 2).toFixed(2)} `; }
-  return new Path2D(d + 'Z');
+  return d + 'Z';
+}
+export function outlinePath(o) {
+  const d = outlineD(o);
+  return d ? new Path2D(d) : null;
+}
+/** 與 linePath 相同的曲線，輸出成 SVG path 字串（螢光筆與無法算外框的筆畫用） */
+export function lineD(pts) {
+  if (!pts.length) return '';
+  const f = (v) => v.toFixed(2);
+  let d = `M${f(pts[0][0])},${f(pts[0][1])}`;
+  if (pts.length === 1) return d + `L${f(pts[0][0] + .01)},${f(pts[0][1])}`;
+  for (let i = 1; i < pts.length - 1; i++) { const a = pts[i], b = pts[i + 1]; d += `Q${f(a[0])},${f(a[1])} ${f((a[0] + b[0]) / 2)},${f((a[1] + b[1]) / 2)}`; }
+  const l = pts[pts.length - 1];
+  return d + `L${f(l[0])},${f(l[1])}`;
+}
+/** 筆畫的向量描述：{fill:SVG path} 或 {stroke:SVG path, width} */
+export function strokeVector(st) {
+  const pts = ptsOf(st);
+  if (st.t === 'pen') { const d = outlineD(getStroke(pts, penOpts(st.s, true))); if (d) return { fill: d }; }
+  return { stroke: lineD(pts), width: st.s };
 }
 export function linePath(pts) {
   const p = new Path2D(); if (!pts.length) return p;

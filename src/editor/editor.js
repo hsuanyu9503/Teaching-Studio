@@ -7,7 +7,7 @@ import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
-import { confirmDialog, menuDialog, promptDialog, toast } from '../ui/dialog.js';
+import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 
 const PREF_KEY = 'ts-prefs-v1';
@@ -70,6 +70,7 @@ const TEMPLATE = `
   <div class="row"><span>轉盤出現在筆尖的<small>右手寫字放左邊，才不會被手擋住</small></span><div class="seg" id="o-hand"><button data-v="right">左側</button><button data-v="left">右側</button></div></div>
   <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
   <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
+  <div class="row"><span>匯出<small id="o-export-hint">整份教材含筆跡匯出成 PDF，可存到「檔案」或傳給學生</small></span><button id="o-export">匯出 PDF</button></div>
   <p id="note"></p>
 </div>`;
 
@@ -868,6 +869,17 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   };
   $('o-clear').onclick = () => { if (!strokes.length) return; clearSel(); commit({ rm: strokes.slice(), add: [] }); closePanel(); };
   $('b-home').onclick = () => hooks.onExit();
+  $('o-export').onclick = async () => {
+    closePanel(); clearSel();
+    toast('正在匯出 PDF…', 0);
+    try {
+      flushMeta(); await flush();
+      const { exportPdf } = await import('../export/pdfexport.js');
+      const r = await exportPdf(m.id, cls?.id || null, (d, n) => toast(`正在匯出 PDF… ${d} / ${n} 頁`, 0));
+      hideToast();
+      await saveFileDialog({ title: 'PDF 已完成', body: lesson ? `範本筆跡＋「${cls.name}」的筆跡` : '範本與筆跡', ...r });
+    } catch (e) { console.error(e); toast('匯出失敗：' + (e?.message || e), 6000); }
+  };
 
   // ---------- 頁面縮圖與頁面操作 ----------
   const sidebar = createSidebar({
