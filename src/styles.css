@@ -103,3 +103,14 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
   #bar .sw,#bar .sz{min-width:32px;width:32px}
   .sep{margin:0 2px}
 }
+
+/* 工具轉盤：以筆尖為中心，四個工具在上右下左 */
+#ring{position:fixed;z-index:8;width:0;height:0;pointer-events:none}
+#ring::before{content:"";position:absolute;left:-112px;top:-112px;width:224px;height:224px;border-radius:50%;background:color-mix(in srgb,var(--bar) 82%,transparent);box-shadow:0 8px 30px rgba(0,0,0,.22),0 0 0 1px var(--line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);animation:ring-in .14s ease-out}
+#ring::after{content:"";position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:var(--acc)}
+#ring button{position:absolute;left:-29px;top:-29px;width:58px;height:58px;border-radius:50%;pointer-events:auto;background:var(--bar);box-shadow:0 0 0 1px var(--line);transition:background .08s,color .08s}
+#ring button svg{width:28px;height:28px}
+#ring button.on{background:var(--on);color:var(--onink)}
+#ring button.hi{background:var(--acc);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 30%,transparent)}
+@keyframes ring-in{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){#ring::before{animation:none}#ring button{transition:none}}
