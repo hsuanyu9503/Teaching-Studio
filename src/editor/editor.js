@@ -113,6 +113,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   if (lesson) { layerMaps.set(store.LAYER_TEMPLATE, baseInk); layerMaps.set(store.privLayer(null), basePriv); }
   const LID = { ink: LAYER, priv: PRIV, mask: MASK }; // 操作用的簡稱 → 圖層 id
   const prepOpen = new Set(); // 備課時預覽掀開的遮罩（不存檔）
+  let prepHint = false;
   const owner = lesson || m; // 存放頁面清單／上次頁面的紀錄
   const isLessonPage = (pg) => !!lesson && lesson.pages.includes(pg);
   let pages = store.mergePages(m, lesson);
@@ -443,7 +444,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       lesson.open = { ...(lesson.open || {}) };
       for (const id of ids) { if (open) lesson.open[id] = 1; else delete lesson.open[id]; }
       saveMeta(true);
-    } else for (const id of ids) { if (open) prepOpen.add(id); else prepOpen.delete(id); }
+    } else {
+      for (const id of ids) { if (open) prepOpen.add(id); else prepOpen.delete(id); }
+      if (open && !prepHint) { prepHint = true; toast('備課模式：掀開只是預覽，離開後會蓋回。切到班級上課時，掀開狀態才會各班記住。', 5000); }
+    }
     sceneDirty = true; placeSel();
   }
   const toggleMask = (k) => setOpen([k.id], !isOpen(k.id));

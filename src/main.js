@@ -3,6 +3,7 @@ import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';
 import { openProjector } from './projector/projector.js';
 import { toast } from './ui/dialog.js';
+import { getClass } from './lib/store.js';
 import { preload } from './sync/auth.js';
 import { sync } from './sync/sync.js';
 import { token } from './sync/auth.js';
@@ -22,14 +23,27 @@ function route() {
     const href = (mid, cid) => 'm-' + encodeURIComponent(mid) + (cid ? '/c-' + encodeURIComponent(cid) : '');
     try {
       if (location.hash === '#projector') closeCurrent = await openProjector(app);
-      else if (id) closeCurrent = await openEditor(app, id, { onExit: () => go(''), onSwitch: (cid) => go(href(id, cid)) }, { classId });
-      else closeCurrent = await openLibrary(app, { open: (mid, cid) => go(href(mid, cid)) });
+      else if (id) {
+        setLastCtx(id, classId);
+        closeCurrent = await openEditor(app, id, { onExit: () => go(''), onSwitch: (cid) => go(href(id, cid)) }, { classId });
+      }
+      else closeCurrent = await openLibrary(app, { open: async (mid, cid) => go(href(mid, cid === 'last' ? await lastCtx(mid) : cid)) });
     } catch (e) {
       console.error(e);
       toast(e?.message || String(e), 5000);
       if (id) go('');
     }
   });
+}
+// 每份教材上次是用備課還是哪個班（這台裝置自己記）：從教材庫點卡片時直接回到那裡
+const CTX_KEY = 'ts-last-ctx';
+function setLastCtx(mid, cid) {
+  try { const o = JSON.parse(localStorage.getItem(CTX_KEY) || '{}'); o[mid] = cid || ''; localStorage.setItem(CTX_KEY, JSON.stringify(o)); } catch { /* ignore */ }
+}
+async function lastCtx(mid) {
+  let cid = '';
+  try { cid = JSON.parse(localStorage.getItem(CTX_KEY) || '{}')[mid] || ''; } catch { /* ignore */ }
+  return cid && (await getClass(cid)) ? cid : null; // 班級被刪掉了就回到備課
 }
 function go(h) {
   if (location.hash.slice(1) === h) { route(); return; }
