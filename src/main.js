@@ -57,11 +57,15 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     const updateSW = registerSW({
       immediate: true,
       onNeedRefresh() {
+        // 投影端沒有人在書寫，而且提示訊息被隱藏（學生看得到）：直接更新
+        if (location.hash === '#projector') { updateSW(true); return; }
         toast('有新版本可用，點這裡更新（筆跡都已儲存）', 0);
         const t = document.getElementById('toast');
         t.onclick = () => { t.classList.add('hide'); updateSW(true); };
       },
       onOfflineReady() { toast('已可離線使用'); },
+      // 投影電腦、iPad 常常整天開著：每 30 分鐘檢查一次有沒有新版
+      onRegisteredSW(_url, reg) { if (reg) setInterval(() => { if (navigator.onLine) reg.update().catch(() => {}); }, 30 * 60 * 1000); },
     });
   }).catch(() => { /* 不支援 */ });
 }
