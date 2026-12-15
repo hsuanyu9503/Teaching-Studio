@@ -4,9 +4,14 @@ import { uid } from './ids.js';
 import { openBytes, destroyDoc, PT } from '../pdf/pdf.js';
 
 export const SCHEMA = 1;
-/** 範本本身的筆跡圖層。班級紀錄用 `lesson:<lessonId>`，之後老師專用圖層用 `private:...` */
+/** 範本本身的筆跡圖層。班級紀錄用 `lesson:<lessonId>` */
 export const LAYER_TEMPLATE = 'tpl';
 export const lessonLayer = (lessonId) => `lesson:${lessonId}`;
+/** 老師專用（投影端看不到）的筆跡：備課寫的跟著範本，上課寫的只屬於那個班 */
+export const privLayer = (lessonId) => (lessonId ? `priv:lesson:${lessonId}` : 'priv:tpl');
+/** 遮罩（備課時建立，跟著範本）。紀錄格式 {id, z, t:'mask', r:[x0,y0,x1,y1], c, l}；各班掀開狀態存在 lesson.open */
+export const MASK_LAYER = 'mask';
+const isLessonLayer = (layerId, lessonId) => layerId === lessonLayer(lessonId) || layerId === privLayer(lessonId);
 export const BLANK = { w: 1600, h: 1000 };
 
 /**
@@ -164,9 +169,8 @@ export async function deleteClass(id) {
   const ops = [{ store: 'classes', del: id }];
   for (const l of lessons) {
     ops.push({ store: 'lessons', del: l.id });
-    const layer = lessonLayer(l.id);
     const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
-    for (const r of recs) if (r.layerId === layer) ops.push({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] });
+    for (const r of recs) if (isLessonLayer(r.layerId, l.id)) ops.push({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] });
   }
   await db.batch(ops);
 }
@@ -174,10 +178,11 @@ export async function deleteClass(id) {
 export async function deleteLesson(id) {
   const l = await db.get('lessons', id);
   if (!l) return;
-  const layer = lessonLayer(id);
   const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
-  await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => r.layerId === layer).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
+  await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => isLessonLayer(r.layerId, id)).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
 }
+/** 遮罩紀錄的存檔格式 */
+export const maskData = (k) => ({ id: k.id, z: k.z, t: 'mask', r: k.r.map((x) => Math.round(x * 100) / 100), c: k.c, l: k.l || '' });
 /** 取得（沒有就建立）某班使用某份教材的上課紀錄 */
 export async function getLesson(materialId, classId, create = true) {
   const list = await db.getAllByIndex('lessons', 'materialId', materialId);

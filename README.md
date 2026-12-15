@@ -16,6 +16,8 @@
 - 匯出 PDF：原檔頁面保持向量、筆跡以向量疊上；可匯出範本或某班的上課紀錄
 - Google 雲端硬碟同步（隱藏的應用程式資料夾），多台裝置自動合併；設定見 [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md)
 - 投影端：教室電腦打開 `#projector`，即時顯示 iPad 目前的頁面與筆跡（Firebase）；設定見 [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)
+- 老師專用筆跡（眼睛按鈕）：只有 iPad 看得到，投影與匯出都不會出現
+- 遮罩：備課時蓋住答案，上課時手指點一下掀開；每班各自記住掀開狀態，投影端是實心色塊、掀開時淡出
 - 完整備份檔（zip）與還原，可存到「檔案」或雲端硬碟，換 iPad 時搬資料
 
 ## 開發

@@ -26,6 +26,7 @@ button:disabled{opacity:.3;cursor:default}
 .sz.on{background:none;color:var(--acc)}
 .seg{display:flex;background:var(--line);border-radius:11px;padding:2px}
 .seg button{height:40px;font-size:14px;padding:0 10px}
+#bar .seg button{width:auto;min-width:0;white-space:nowrap}
 .seg button.on{background:var(--bar);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
 #zoom{position:fixed;z-index:5;right:calc(env(safe-area-inset-right) + 12px);bottom:calc(env(safe-area-inset-bottom) + 12px);background:var(--bar);box-shadow:0 2px 10px rgba(0,0,0,.12);font-size:13px;color:var(--mute);height:40px;min-width:60px}
 #nav{position:fixed;z-index:5;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;align-items:center;gap:2px;padding:2px;background:var(--bar);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.12),0 0 0 1px var(--line)}
@@ -111,19 +112,24 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .lib-foot b{font-weight:600;color:var(--fg,inherit)}
 
 /* 直式 iPad（寬度不足時）把工具列收窄，維持一列 */
+@media (max-width:1100px){
+  #bar{gap:1px}
+  #bar button{min-width:40px;width:40px}
+  #bar .sw,#bar .sz{min-width:32px;width:32px}
+}
 @media (max-width:900px){
-  #bar{gap:2px}
-  #bar button{min-width:36px;width:36px}
-  #bar .sw,#bar .sz{min-width:30px;width:30px}
+  #bar{gap:1px}
+  #bar button{min-width:34px;width:34px}
+  #bar .sw,#bar .sz{min-width:27px;width:27px}
   .sep{margin:0 2px}
-  #bar .ctx{max-width:5.5em;padding:0 8px;width:auto}
+  #bar .ctx{max-width:4.2em;padding:0 6px;width:auto}
 }
 @media (max-width:780px){
   #bar{gap:1px;padding:4px}
-  #bar button{min-width:33px;width:33px}
-  #bar .sw,#bar .sz{min-width:27px;width:27px}
+  #bar button{min-width:31px;width:31px}
+  #bar .sw,#bar .sz{min-width:25px;width:25px}
   .sep{margin:0 1px}
-  #bar .ctx{max-width:4.6em;padding:0 6px;width:auto}
+  #bar .ctx{max-width:3.8em;padding:0 5px;width:auto}
 }
 
 /* 工具轉盤：以筆尖為圓心的 C 形弧帶（仿 Apple Pencil 工具盤），項目沿弧由上往下排列 */
@@ -175,3 +181,4 @@ body.pj-on #toast{display:none}
 #pj-msg .pj-warn{color:#ff8a80;font-size:17px}
 #pj-msg .pj-minor{background:rgba(255,255,255,.14);color:#e8eef0;font-size:15px;height:40px;padding:0 18px}
 #bar .cast-err{background:#d62828;color:#fff}
+#bar .priv-on{background:#7b2cbf;color:#fff}

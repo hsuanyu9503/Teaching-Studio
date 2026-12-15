@@ -183,7 +183,36 @@ export async function openProjector(root) {
     paintLayer(c, arr(pg.s));
     const l = tree.live;
     if (l?.p?.length) { const pts = []; for (let i = 0; i + 2 < l.p.length; i += 3) pts.push([l.p[i], l.p[i + 1], l.p[i + 2]]); paintLive(c, l, pts); }
+    drawMasks(c, pg);
     c.restore();
+  }
+  // 遮罩：蓋著是實心色塊（學生看不到底下），掀開時淡出
+  const maskA = new Map(); // id -> 目前不透明度
+  let maskT = 0;
+  function drawMasks(c, pg) {
+    const now = performance.now(), dt = maskT ? Math.min(100, now - maskT) : 0;
+    maskT = now;
+    let moving = false;
+    for (const [id, k] of Object.entries(pg.k || {})) {
+      if (!k?.r || k.r.length !== 4) continue;
+      const target = k.o ? 0 : 1;
+      let a = maskA.has(id) ? maskA.get(id) : target; // 第一次看到：直接是目前狀態，不做動畫
+      if (a !== target) { a = target > a ? Math.min(1, a + dt / 220) : Math.max(0, a - dt / 380); moving = true; }
+      maskA.set(id, a);
+      if (a <= 0) continue;
+      const [x0, y0, x1, y1] = k.r, w = x1 - x0, h = y1 - y0;
+      c.save(); c.globalAlpha = a;
+      c.beginPath(); if (c.roundRect) c.roundRect(x0, y0, w, h, Math.min(16, w / 4, h / 4)); else c.rect(x0, y0, w, h);
+      c.fillStyle = k.c || '#5a7184'; c.fill();
+      if (k.l) {
+        const fs = Math.min(h * .5, Math.max(20, Math.min(56, w / Math.max(2, k.l.length) * 1.4)));
+        c.font = `600 ${fs}px -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
+        c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#fff';
+        c.fillText(k.l, x0 + w / 2, y0 + h / 2, w * .92);
+      }
+      c.restore();
+    }
+    if (moving) inkDirty = true; else maskT = 0;
   }
   function frame() {
     if (closed) return;

@@ -2,7 +2,7 @@
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
 import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly } from '../ink/stroke.js';
-import { seeZ } from '../lib/ids.js';
+import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
@@ -29,10 +29,12 @@ const TEMPLATE = `
   <button id="b-side" aria-label="頁面縮圖" title="頁面縮圖">${ICONS.pages}</button>
   <button id="b-ctx" class="ctx" aria-label="切換備課或上課班級" title="備課／上課"></button>
   <span class="sep"></span>
+  <button id="b-priv" aria-label="老師專用筆跡（投影看不到）" aria-pressed="false" title="老師專用：寫的東西投影端看不到">${ICONS.eye}</button>
   <button id="t-pen" data-tool="pen" aria-label="原子筆 (P)" title="原子筆">${ICONS.pen}</button>
   <button id="t-hl" data-tool="hl" aria-label="螢光筆 (H)" title="螢光筆">${ICONS.hl}</button>
   <button id="t-eraser" data-tool="eraser" aria-label="橡皮擦 (E)" title="橡皮擦">${ICONS.eraser}</button>
   <button id="t-lasso" data-tool="lasso" aria-label="套索選取 (L)" title="套索選取">${ICONS.lasso}</button>
+  <button id="t-mask" data-tool="mask" aria-label="遮罩 (M)" title="遮罩">${ICONS.mask}</button>
   <span class="sep"></span>
   <div id="vary"></div>
   <span class="sep"></span>
@@ -55,7 +57,7 @@ const TEMPLATE = `
   <span id="pg-num" aria-live="polite"></span>
   <button id="pg-next" aria-label="下一頁">${ICONS.next}</button>
 </div>
-<div id="selbar"><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
+<div id="selbar"><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
@@ -98,7 +100,19 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const LAYER = lesson ? store.lessonLayer(lesson.id) : store.LAYER_TEMPLATE;
   const inkMap = await store.loadInk(m.id, LAYER);
   const baseInk = lesson ? await store.loadInk(m.id, store.LAYER_TEMPLATE) : null; // 上課時墊在下面的範本筆跡（唯讀）
-  for (const mp of [inkMap, baseInk]) if (mp) for (const arr of mp.values()) for (const s of arr) seeZ(s.z);
+  // 老師專用筆跡（投影端看不到）：備課寫在範本的，上課寫在本班的；上課時範本的老師筆跡唯讀墊在下面
+  const PRIV = store.privLayer(lesson?.id || null);
+  const privMap = await store.loadInk(m.id, PRIV);
+  const basePriv = lesson ? await store.loadInk(m.id, store.privLayer(null)) : null;
+  // 遮罩：備課時建立（範本），上課時只能掀開／蓋回，掀開狀態各班分開存在 lesson.open
+  const MASK = store.MASK_LAYER;
+  const maskMap = await store.loadInk(m.id, MASK);
+  for (const mp of [inkMap, baseInk, privMap, basePriv, maskMap]) if (mp) for (const arr of mp.values()) for (const s of arr) seeZ(s.z);
+  /** 圖層 id → 這份教材在記憶體裡的 Map<pageId, 紀錄[]> */
+  const layerMaps = new Map([[LAYER, inkMap], [PRIV, privMap], [MASK, maskMap]]);
+  if (lesson) { layerMaps.set(store.LAYER_TEMPLATE, baseInk); layerMaps.set(store.privLayer(null), basePriv); }
+  const LID = { ink: LAYER, priv: PRIV, mask: MASK }; // 操作用的簡稱 → 圖層 id
+  const prepOpen = new Set(); // 備課時預覽掀開的遮罩（不存檔）
   const owner = lesson || m; // 存放頁面清單／上次頁面的紀錄
   const isLessonPage = (pg) => !!lesson && lesson.pages.includes(pg);
   let pages = store.mergePages(m, lesson);
@@ -126,62 +140,68 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let swipeDx = 0; // 翻頁滑動中的水平位移（螢幕像素）
   let anim = null;
   let tool = 'pen';
-  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' } };
+  let act = 'ink'; // 目前寫在哪個圖層：ink（一般）或 priv（老師專用）
+  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 } };
   let sel = null; // {ids:Set, box}
   let hidden = new Set();
   let sceneDirty = true, liveDirty = true;
   let closed = false;
 
   const stack = () => { let s = stacks.get(page.id); if (!s) stacks.set(page.id, (s = { u: [], r: [] })); return s; };
-  function bindPage() {
-    let a = inkMap.get(page.id);
-    if (!a) inkMap.set(page.id, (a = []));
-    strokes = a;
+  /** 目前頁在某個圖層（ink / priv / mask）的陣列 */
+  function arrOf(L, pid = page.id) {
+    const mp = layerMaps.get(LID[L]);
+    let a = mp.get(pid);
+    if (!a) mp.set(pid, (a = []));
+    return a;
   }
-  function setStrokes(a) { strokes = a; inkMap.set(page.id, a); }
+  function bindPage() { strokes = arrOf(act); }
+  function setArr(L, a) { layerMaps.get(LID[L]).set(page.id, a); if (L === act) strokes = a; }
   bindPage();
 
-  // ---------- ops (undo/redo)：每一頁各自一組 ----------
+  // ---------- ops (undo/redo)：每一頁各自一組；op.L 記錄是哪個圖層 ----------
   function sortZ() { strokes.sort((a, b) => a.z - b.z); }
-  function removeIds(ids) { setStrokes(strokes.filter((s) => !ids.has(s.id))); }
   function apply(op, back) {
     const rm = back ? op.add : op.rm, add = back ? op.rm : op.add;
-    removeIds(new Set(rm.map((s) => s.id))); strokes.push(...add); sortZ();
+    const ids = new Set(rm.map((s) => s.id));
+    const a = arrOf(op.L).filter((s) => !ids.has(s.id));
+    a.push(...add); a.sort((x, y) => x.z - y.z);
+    setArr(op.L, a);
   }
   function commit(op, already) {
     if (!op.rm.length && !op.add.length) return;
+    op.L ||= act;
     if (!already) apply(op, false);
     const s = stack();
     s.u.push(op); if (s.u.length > 300) s.u.shift(); s.r = [];
-    changed();
+    changed(op.L);
   }
-  function undo() { clearSel(); const s = stack(); const op = s.u.pop(); if (!op) return; apply(op, true); s.r.push(op); changed(); }
-  function redo() { clearSel(); const s = stack(); const op = s.r.pop(); if (!op) return; apply(op, false); s.u.push(op); changed(); }
-  function changed() { sceneDirty = true; liveDirty = true; ui(); markDirty(page.id); sidebar.invalidate(page.id); }
+  function undo() { clearSel(); const s = stack(); const op = s.u.pop(); if (!op) return; apply(op, true); s.r.push(op); changed(op.L); }
+  function redo() { clearSel(); const s = stack(); const op = s.r.pop(); if (!op) return; apply(op, false); s.u.push(op); changed(op.L); }
+  function changed(L = act) { sceneDirty = true; liveDirty = true; ui(); markDirty(page.id, L); sidebar.invalidate(page.id); }
 
   // ---------- persistence ----------
-  const dirty = new Set(); // 目前圖層要存的頁
-  const dirtyBase = new Set(); // 存回範本時，範本圖層要存的頁
+  const dirty = new Set(); // 要存的「圖層 id \n 頁 id」
+  const dk = (layerId, pid) => layerId + '\n' + pid;
   let saveT = 0, coverDirty = false, materialDirty = false;
-  function markDirty(pid) {
-    dirty.add(pid);
-    if (!lesson && m.pages[0]?.id === pid) coverDirty = true;
+  function markDirty(pid, L = 'ink') {
+    dirty.add(dk(LID[L], pid));
+    if (!lesson && L === 'ink' && m.pages[0]?.id === pid) coverDirty = true;
     clearTimeout(saveT); saveT = setTimeout(flush, 400);
   }
   let saving = Promise.resolve();
   function flush() {
     clearTimeout(saveT);
-    if (!dirty.size && !dirtyBase.size && !materialDirty) return saving;
-    const ids = [...dirty]; dirty.clear();
-    const bids = [...dirtyBase]; dirtyBase.clear();
+    if (!dirty.size && !materialDirty) return saving;
+    const keys = [...dirty]; dirty.clear();
     const md = materialDirty; materialDirty = false;
     saving = saving.then(async () => {
       try {
-        for (const pid of ids) {
+        for (const k of keys) {
+          const [lid, pid] = k.split('\n');
           if (!pages.some((p) => p.id === pid)) continue;
-          await store.saveInk(m.id, LAYER, pid, (inkMap.get(pid) || []).map(toData));
+          await store.saveInk(m.id, lid, pid, (layerMaps.get(lid).get(pid) || []).map(lid === MASK ? store.maskData : toData));
         }
-        for (const pid of bids) await store.saveInk(m.id, store.LAYER_TEMPLATE, pid, (baseInk.get(pid) || []).map(toData));
         if (coverDirty) m.cover = null;
         if (lesson) { await store.saveLesson(lesson); if (md || coverDirty) await store.saveMaterial(m); }
         else await store.saveMaterial(m);
@@ -189,8 +209,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       } catch (e) {
         console.error(e);
         toast('儲存失敗：' + (e?.message || e) + '。裝置空間可能不足。', 6000);
-        for (const pid of ids) dirty.add(pid);
-        for (const pid of bids) dirtyBase.add(pid);
+        for (const k of keys) dirty.add(k);
         if (md) materialDirty = true;
       }
     });
@@ -343,7 +362,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }
 
   // ---------- render ----------
-  function drawPage(c, pg, ink, v, isCur) {
+  function drawPage(c, pg, v, isCur) {
     const base = baseInk?.get(pg.id);
     c.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
     c.save(); c.shadowColor = 'rgba(0,0,0,.18)'; c.shadowBlur = 18 * dpr; c.shadowOffsetY = 3 * dpr; c.fillStyle = '#fff'; c.fillRect(0, 0, pg.w, pg.h); c.restore();
@@ -357,18 +376,87 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     }
     const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
     const inView = (s) => { geom(s); const b = s.box; return b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; };
+    const vis = isCur ? (s) => !hidden.has(s.id) && inView(s) : null;
     if (base?.length) paintLayer(c, base, isCur ? inView : null); // 範本（唯讀）在下
-    if (ink.length) paintLayer(c, ink, isCur ? (s) => !hidden.has(s.id) && inView(s) : null);
+    const pub = inkMap.get(pg.id);
+    if (pub?.length) paintLayer(c, pub, vis);
+    // 老師專用筆跡：平常半透明（提醒投影看不到），切到老師專用時才完整顯示
+    const bp = basePriv?.get(pg.id), pv = privMap.get(pg.id);
+    if (bp?.length || pv?.length) {
+      c.save(); if (act !== 'priv') c.globalAlpha = .45;
+      if (bp?.length) paintLayer(c, bp, isCur ? inView : null);
+      if (pv?.length) paintLayer(c, pv, vis);
+      c.restore();
+    }
+    drawMasks(c, pg, v.k);
     c.restore();
+    if (isCur && act === 'priv') {
+      c.save(); c.setLineDash([10 / v.k, 7 / v.k]); c.lineWidth = 3 / v.k; c.strokeStyle = PRIV_COLOR;
+      c.strokeRect(-4 / v.k, -4 / v.k, pg.w + 8 / v.k, pg.h + 8 / v.k); c.restore();
+    }
   }
+  // ---------- 遮罩 ----------
+  const MASK_COLORS = ['#5a7184', '#d9a21b', '#3d9a5f', '#cf4f7c'];
+  const PRIV_COLOR = '#7b2cbf';
+  const isOpen = (id) => (lesson ? !!lesson.open?.[id] : prepOpen.has(id));
+  const masksOf = (pid = page.id) => maskMap.get(pid) || [];
+  let maskSel = null; // 備課時選取的遮罩 id
+  let maskAct = null; // {pid, mode:'new'|'move'|'tap', id, from:[x,y], to:[x,y]}
+  function rrect(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  function maskLabel(c, k, r, k2, color) {
+    if (!k.l) return;
+    const w = r[2] - r[0], h = r[3] - r[1];
+    const fs = Math.min(h * .5, Math.max(12 / k2, Math.min(26 / k2, w / Math.max(2, k.l.length) * 1.4)));
+    c.font = `600 ${fs}px -apple-system, "PingFang TC", "Noto Sans TC", sans-serif`;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = fs * .22; c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineJoin = 'round';
+    const x = (r[0] + r[2]) / 2, y = (r[1] + r[3]) / 2;
+    c.strokeText(k.l, x, y, w * .92); c.fillStyle = color; c.fillText(k.l, x, y, w * .92);
+  }
+  /** iPad 上的遮罩：蓋著時半透明（老師看得到底下），掀開時只剩虛線框 */
+  function drawMasks(c, pg, k2) {
+    const list = masksOf(pg.id);
+    for (const k of list) {
+      let r = k.r;
+      if (maskAct?.mode === 'move' && maskAct.id === k.id) { const dx = maskAct.to[0] - maskAct.from[0], dy = maskAct.to[1] - maskAct.from[1]; r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]; }
+      const w = r[2] - r[0], h = r[3] - r[1], rad = Math.min(10 / k2, w / 4, h / 4);
+      c.save();
+      if (isOpen(k.id)) {
+        rrect(c, r[0], r[1], w, h, rad); c.setLineDash([7 / k2, 5 / k2]); c.lineWidth = 1.6 / k2; c.strokeStyle = k.c; c.stroke();
+      } else {
+        rrect(c, r[0], r[1], w, h, rad); c.globalAlpha = .4; c.fillStyle = k.c; c.fill();
+        c.globalAlpha = 1; c.lineWidth = 2 / k2; c.strokeStyle = k.c; c.stroke();
+        maskLabel(c, k, r, k2, k.c);
+      }
+      if (maskSel === k.id) { c.setLineDash([6 / k2, 5 / k2]); c.lineWidth = 1.5 / k2; c.strokeStyle = '#ff2e7e'; c.strokeRect(r[0] - 6 / k2, r[1] - 6 / k2, w + 12 / k2, h + 12 / k2); }
+      c.restore();
+    }
+  }
+  function hitMask(w) {
+    const list = masksOf();
+    for (let i = list.length - 1; i >= 0; i--) { const r = list[i].r; if (w[0] >= r[0] && w[0] <= r[2] && w[1] >= r[1] && w[1] <= r[3]) return list[i]; }
+    return null;
+  }
+  function setOpen(ids, open) {
+    if (!ids.length) return;
+    if (lesson) {
+      lesson.open = { ...(lesson.open || {}) };
+      for (const id of ids) { if (open) lesson.open[id] = 1; else delete lesson.open[id]; }
+      saveMeta(true);
+    } else for (const id of ids) { if (open) prepOpen.add(id); else prepOpen.delete(id); }
+    sceneDirty = true; placeSel();
+  }
+  const toggleMask = (k) => setOpen([k.id], !isOpen(k.id));
+  const maskRect = (a, b) => [Math.max(0, Math.min(a[0], b[0])), Math.max(0, Math.min(a[1], b[1])), Math.min(page.w, Math.max(a[0], b[0])), Math.min(page.h, Math.max(a[1], b[1]))];
+  function replaceMask(k, patch) { const n = { ...k, ...patch }; commit({ L: 'mask', rm: [k], add: [n] }); return n; }
   function drawScene() {
     const c = sctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, scene.width, scene.height);
-    drawPage(c, page, strokes, { x: view.x + swipeDx, y: view.y, k: view.k }, true);
+    drawPage(c, page, { x: view.x + swipeDx, y: view.y, k: view.k }, true);
     if (swipeDx) {
       const nb = pages[pageIdx + (swipeDx < 0 ? 1 : -1)];
       if (nb) {
         const f = fitView(nb);
-        drawPage(c, nb, inkMap.get(nb.id) || [], { x: f.x + swipeDx + (swipeDx < 0 ? W : -W), y: f.y, k: f.k }, false);
+        drawPage(c, nb, { x: f.x + swipeDx + (swipeDx < 0 ? W : -W), y: f.y, k: f.k }, false);
       }
     }
   }
@@ -394,6 +482,11 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       c.save(); c.beginPath(); lasso.poly.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]));
       c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = '#ff2e7e'; c.stroke();
       c.fillStyle = 'rgba(255,46,126,.06)'; c.fill(); c.restore();
+    }
+    if (maskAct?.mode === 'new') {
+      const r = maskRect(maskAct.from, maskAct.to);
+      c.save(); rrect(c, r[0], r[1], r[2] - r[0], r[3] - r[1], 8 / view.k); c.globalAlpha = .35; c.fillStyle = MASK_COLORS[cur.mask.c]; c.fill();
+      c.globalAlpha = 1; c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = MASK_COLORS[cur.mask.c]; c.stroke(); c.restore();
     }
     const e = erasing ? erasing.last : hover;
     if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
@@ -438,11 +531,19 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   // ---------- selection ----------
   function selBox() { let b = [1e9, 1e9, -1e9, -1e9]; for (const s of strokes) if (sel.ids.has(s.id)) { geom(s); const x = s.box; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; } return b; }
   function setSel(ids) { sel = ids.size ? { ids, box: null } : null; if (sel) sel.box = selBox(); liveDirty = true; placeSel(); }
-  function clearSel() { if (sel || moving) { sel = null; moving = null; hidden.clear(); sceneDirty = liveDirty = true; placeSel(); } }
+  function clearSel() {
+    if (sel || moving) { sel = null; moving = null; hidden.clear(); sceneDirty = liveDirty = true; placeSel(); }
+    if (maskSel) { maskSel = null; sceneDirty = true; placeSel(); }
+  }
   function placeSel() {
     const sb = $('selbar');
-    if (!sel || moving || swipeDx) { sb.style.display = 'none'; return; }
-    const b = sel.box, x = (b[0] + b[2]) / 2 * view.k + view.x, y = b[1] * view.k + view.y;
+    const mk2 = maskSel && masksOf().find((k) => k.id === maskSel);
+    if (maskSel && !mk2) maskSel = null;
+    if ((!sel && !mk2) || moving || maskAct || swipeDx) { sb.style.display = 'none'; return; }
+    for (const id of ['s-open', 's-label']) $(id).hidden = !mk2;
+    $('s-copy').hidden = !!mk2;
+    if (mk2) $('s-open').textContent = isOpen(mk2.id) ? '蓋上' : '掀開';
+    const b = mk2 ? mk2.r : sel.box, x = (b[0] + b[2]) / 2 * view.k + view.x, y = b[1] * view.k + view.y;
     sb.style.display = 'flex'; const w = sb.offsetWidth, h = sb.offsetHeight;
     sb.style.left = Math.max(8, Math.min(W - w - 8, x - w / 2)) + 'px';
     const top = bar.getBoundingClientRect().bottom;
@@ -461,13 +562,24 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }
   function moved(st, dx, dy) { const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p }; }
   function selStrokes() { return strokes.filter((s) => sel.ids.has(s.id)); }
-  $('s-del').onclick = () => { if (!sel) return; const rm = selStrokes(); clearSel(); commit({ rm, add: [] }); };
+  const selMask = () => maskSel && masksOf().find((k) => k.id === maskSel);
+  $('s-del').onclick = () => {
+    const k = selMask(); if (k) { clearSel(); commit({ L: 'mask', rm: [k], add: [] }); return; }
+    if (!sel) return; const rm = selStrokes(); clearSel(); commit({ rm, add: [] });
+  };
+  $('s-open').onclick = () => { const k = selMask(); if (k) toggleMask(k); };
+  $('s-label').onclick = async () => {
+    const k = selMask(); if (!k) return;
+    const l = await promptDialog({ title: '遮罩標籤', body: '蓋著的時候顯示在遮罩上，例如「答案」「第 2 題」。留空就不顯示。', value: k.l || '', placeholder: '例如：答案', ok: '確定', allowEmpty: true });
+    if (l == null || closed) return;
+    const n = replaceMask(k, { l: l.trim().slice(0, 40) }); maskSel = n.id; sceneDirty = true; placeSel();
+  };
   $('s-copy').onclick = () => { if (!sel) return; const add = selStrokes().map((s) => { const c = moved(s, 24, 24); return mk(c.t, c.c, c.s, c.p); }); commit({ rm: [], add }); setSel(new Set(add.map((s) => s.id))); };
   function recolor(c) { const rm = selStrokes().filter((s) => s.t === 'pen'); if (!rm.length) return; const add = rm.map((s) => ({ ...toData(s), c })); commit({ rm, add }); sel.box = selBox(); liveDirty = true; }
 
   // ---------- 換頁 ----------
   function cancelInput() {
-    drawing = null; erasing = null; lasso = null; moving = null; hover = null;
+    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null;
   }
   function setPage(i) {
     i = Math.max(0, Math.min(pages.length - 1, i));
@@ -528,6 +640,11 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         const c = cur[tool]; drawing = { pid: e.pointerId, st: { t: tool, c: PALETTE[tool][c.c], s: SIZES[tool][c.s] }, pts: [], pred: [] }; addPts(e);
       } else if (tool === 'eraser') {
         erasing = { pid: e.pointerId, last: w, op: { rm: [], add: [] } }; eraseSeg(w, w);
+      } else if (tool === 'mask') {
+        clearSel();
+        const k = hitMask(w);
+        // 上課：點一下掀開／蓋回。備課：拖空白處畫新遮罩、拖遮罩移動、點遮罩選取
+        maskAct = { pid: e.pointerId, mode: lesson ? 'tap' : k ? 'move' : 'new', id: k?.id || null, from: w, to: w, sx: e.clientX, sy: e.clientY };
       } else if (tool === 'lasso') {
         if (sel) { const b = sel.box; if (w[0] >= b[0] && w[0] <= b[2] && w[1] >= b[1] && w[1] <= b[3]) { moving = { pid: e.pointerId, from: w, dx: 0, dy: 0 }; hidden = new Set(sel.ids); sceneDirty = true; placeSel(); liveDirty = true; return; } clearSel(); }
         lasso = { pid: e.pointerId, poly: [w] };
@@ -568,6 +685,11 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true; return;
     }
     if (lasso && e.pointerId === lasso.pid) { lasso.poly.push(toWorld(...rel(e))); liveDirty = true; return; }
+    if (maskAct && e.pointerId === maskAct.pid) {
+      maskAct.to = toWorld(...rel(e));
+      if (maskAct.mode === 'move') sceneDirty = true; else liveDirty = true;
+      return;
+    }
     if (moving && e.pointerId === moving.pid) { const w = toWorld(...rel(e)); moving.dx = w[0] - moving.from[0]; moving.dy = w[1] - moving.from[1]; liveDirty = true; return; }
     if (touches.has(e.pointerId)) {
       touches.set(e.pointerId, rel(e));
@@ -617,6 +739,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true;
     } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
     else if (lasso && e.pointerId === lasso.pid) { finishLasso(); }
+    else if (maskAct && e.pointerId === maskAct.pid) { finishMask(e.type === 'pointerup' ? toWorld(...rel(e)) : null, e); }
     else if (moving && e.pointerId === moving.pid) {
       const { dx, dy } = moving; moving = null; hidden.clear();
       if (Math.abs(dx) > .5 || Math.abs(dy) > .5) { const rm = selStrokes(); commit({ rm, add: rm.map((s) => moved(s, dx, dy)) }); }
@@ -625,13 +748,39 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       touches.delete(e.pointerId);
       const g = gesture;
       if (!touches.size) {
-        if (tap && !tap.moved && performance.now() - tap.t < 320) { if (tap.max === 2) undo(); else if (tap.max === 3) redo(); }
+        if (tap && !tap.moved && performance.now() - tap.t < 320) { if (tap.max === 2) undo(); else if (tap.max === 3) redo(); else if (tap.max === 1) fingerTap(...tap.start.values().next().value); }
         tap = null;
         gesture = null;
         endGesture(g);
       } else beginGesture();
     }
     if (e.pointerType === 'pen') penActive = false;
+  }
+  function finishMask(w, e) {
+    const a = maskAct; maskAct = null; sceneDirty = liveDirty = true;
+    if (!w) { placeSel(); return; }
+    const tapped = Math.hypot(e.clientX - a.sx, e.clientY - a.sy) < 8;
+    const k = a.id && masksOf().find((x) => x.id === a.id);
+    if (a.mode === 'tap') { const h = hitMask(w); if (tapped && h) toggleMask(h); return; }
+    if (a.mode === 'move' && k) {
+      if (tapped) { maskSel = k.id; placeSel(); return; }
+      let dx = w[0] - a.from[0], dy = w[1] - a.from[1];
+      dx = Math.max(-k.r[0], Math.min(page.w - k.r[2], dx)); dy = Math.max(-k.r[1], Math.min(page.h - k.r[3], dy));
+      const n = replaceMask(k, { r: [k.r[0] + dx, k.r[1] + dy, k.r[2] + dx, k.r[3] + dy] });
+      maskSel = n.id; placeSel(); return;
+    }
+    if (a.mode === 'new') {
+      const r = maskRect(a.from, w);
+      if ((r[2] - r[0]) * view.k < 16 || (r[3] - r[1]) * view.k < 16) { placeSel(); return; } // 太小：當成點空白處
+      const n = { id: uid(), z: nextZ(), t: 'mask', r, c: MASK_COLORS[cur.mask.c], l: '' };
+      commit({ L: 'mask', rm: [], add: [n] });
+      maskSel = n.id; placeSel();
+    }
+  }
+  /** 手指點一下：點到遮罩就掀開／蓋回（備課時是預覽，不存檔） */
+  function fingerTap(cx, cy) {
+    const k = hitMask(toWorld(cx, cy));
+    if (k) toggleMask(k);
   }
   on(board, 'pointerup', endPointer);
   on(board, 'pointercancel', endPointer);
@@ -653,7 +802,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { $('s-del').click(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); flip(1); return; }
     if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); flip(-1); return; }
-    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    if ((e.key === 'Delete' || e.key === 'Backspace') && maskSel) { $('s-del').click(); return; }
     if (e.key === 'Escape') { clearSel(); closePanel(); closeRing(); }
   });
 
@@ -684,6 +834,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (drawing?.pid === h.pid) drawing = null;
     else if (erasing?.pid === h.pid) { const op = erasing.op; erasing = null; if (op.rm.length || op.add.length) apply(op, true); sceneDirty = true; }
     else if (lasso?.pid === h.pid) lasso = null;
+    else if (maskAct?.pid === h.pid) { maskAct = null; sceneDirty = true; }
     else return;
     liveDirty = true;
     openRing(h.x, h.y, h.pid);
@@ -702,7 +853,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const place = (el, deg, r) => { el.style.transform = `translate(${Math.cos(rad(deg)) * r}px, ${Math.sin(rad(deg)) * r}px)`; };
   /** 顏色：筆類工具，或套索已選取時可換選取筆畫的顏色；粗細：筆類與橡皮擦 */
   const colorTool = () => (tool === 'pen' || tool === 'hl') ? tool : (tool === 'lasso' && sel ? 'pen' : null);
-  const sizeTool = () => (tool === 'lasso' ? null : tool);
+  const sizeTool = () => (tool === 'lasso' || tool === 'mask' ? null : tool);
   function openRing(x, y, pid) {
     const reach = SUB_R + 30;
     // 右手：弧在筆尖左側；太靠邊時翻到另一側
@@ -819,7 +970,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       const pal = tool === 'lasso' ? 'pen' : tool, c = cur[pal];
       h += PALETTE[pal].map((col, i) => `<button class="sw${tool !== 'lasso' && i === c.c ? ' on' : ''}" data-c="${i}" aria-label="顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('');
     }
-    if (tool !== 'lasso') {
+    if (tool === 'mask') {
+      if (!lesson) h += MASK_COLORS.map((col, i) => `<button class="sw${i === cur.mask.c ? ' on' : ''}" data-mc="${i}" aria-label="遮罩顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('') + '<span class="sep"></span>';
+      h += `<div class="seg"><button data-ma="open" title="這一頁的遮罩全部掀開">全掀開</button><button data-ma="close" title="這一頁的遮罩全部蓋上">全蓋上</button></div>`;
+    } else if (tool !== 'lasso') {
       const c = cur[tool]; if (h) h += '<span class="sep"></span>';
       h += [0, 1, 2].map((i) => `<button class="sz${i === c.s ? ' on' : ''}" data-s="${i}" aria-label="粗細 ${i + 1}"><i style="width:${[6, 10, 15][i]}px;height:${[6, 10, 15][i]}px"></i></button>`).join('');
     }
@@ -829,6 +983,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     $('undo').disabled = !s.u.length;
     $('redo').disabled = !s.r.length;
     $('pg-num').textContent = `${pageIdx + 1} / ${pages.length}`;
+    $('b-priv').classList.toggle('priv-on', act === 'priv');
+    $('b-priv').setAttribute('aria-pressed', String(act === 'priv'));
     $('pg-prev').disabled = pageIdx === 0;
     $('pg-next').disabled = pageIdx >= pages.length - 1;
     $('b-side').classList.toggle('on', !side.hidden);
@@ -838,11 +994,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     $('p-add').title = lesson ? '插入只屬於本班的空白頁' : '在這頁後面插入空白頁';
     if ($('panel').classList.contains('open')) {
       const kb = (JSON.stringify(strokes.map(toData)).length / 1024).toFixed(1);
-      $('stats').textContent = `${lesson ? '本班 ' : ''}${strokes.length} 筆畫 · 約 ${kb} KB`;
-      $('o-clear').textContent = lesson ? '清除本班此頁筆跡' : '清除此頁筆跡';
+      const who = (lesson ? '本班' : '') + (act === 'priv' ? '老師專用 ' : lesson ? ' ' : '');
+      $('stats').textContent = `${who}${strokes.length} 筆畫 · 約 ${kb} KB`;
+      $('o-clear').textContent = `清除${lesson ? '本班' : ''}此頁${act === 'priv' ? '老師專用' : ''}筆跡`;
       $('note').textContent = lesson
         ? `上課模式：寫在「${cls.name}」自己的圖層，範本筆跡在下面、不會被擦到。PDF 原檔不會被修改。`
         : '備課模式：寫在範本上，所有班級都看得到。PDF 原檔不會被修改，資料只存在這台裝置。';
+      if (act === 'priv') $('note').textContent += ' 目前是老師專用：寫的東西只有你看得到，投影與匯出的 PDF 都不會出現。';
       $('o-bg-row').hidden = page.type !== 'blank';
       root.querySelectorAll('#o-bg button').forEach((b) => b.classList.toggle('on', b.dataset.v === page.bg));
       $('o-pencil').checked = prefs.pencilOnly;
@@ -855,8 +1013,18 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (b.dataset.c != null) { if (tool === 'lasso') { if (sel) recolor(PALETTE.pen[+b.dataset.c]); } else cur[tool].c = +b.dataset.c; }
     if (b.dataset.s != null) cur[tool].s = +b.dataset.s;
     if (b.dataset.m) cur.eraser.mode = b.dataset.m;
+    if (b.dataset.mc != null) { cur.mask.c = +b.dataset.mc; const k = selMask(); if (k) { const n = replaceMask(k, { c: MASK_COLORS[cur.mask.c] }); maskSel = n.id; } }
+    if (b.dataset.ma) setOpen(masksOf().map((k) => k.id), b.dataset.ma === 'open');
     ui();
   });
+  function setAct(a) {
+    if (a === act) return;
+    clearSel(); cancelInput(); cancelHold(); closeRing();
+    act = a; bindPage();
+    sceneDirty = liveDirty = true; ui();
+    toast(a === 'priv' ? '老師專用：現在寫的東西只有你看得到，投影端看不到' : '回到一般筆跡（投影端看得到）', 2500);
+  }
+  $('b-priv').onclick = () => setAct(act === 'priv' ? 'ink' : 'priv');
   $('undo').onclick = undo;
   $('redo').onclick = redo;
   $('zoom').onclick = () => animateView(fitView(page), 200);
@@ -884,8 +1052,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const x1 = Math.min(page.w, (W - view.x) / view.k), y1 = Math.min(page.h, (H - view.y) / view.k);
     const whole = (x1 - x0) >= page.w * .97 && (y1 - y0) >= page.h * .97;
     caster.tick({
-      page, mid: m.id, lid: lesson?.id || null, strokes, base: baseInk?.get(page.id),
-      drawing,
+      page, mid: m.id, lid: lesson?.id || null, strokes: inkMap.get(page.id) || [], base: baseInk?.get(page.id),
+      masks: masksOf(), isOpen,
+      drawing: act === 'priv' ? null : drawing, // 老師專用的筆畫不送
+
       view: whole || x1 <= x0 || y1 <= y0 ? null : [x0, y0, x1, y1],
     });
     const err = caster.error;
@@ -998,7 +1168,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const i = pageIdx;
     if (own) lesson.pages.splice(lesson.pages.indexOf(gone), 1);
     else m.pages.splice(m.pages.indexOf(gone), 1);
-    inkMap.delete(gone.id); baseInk?.delete(gone.id); stacks.delete(gone.id); dirty.delete(gone.id);
+    for (const mp of layerMaps.values()) mp.delete(gone.id);
+    stacks.delete(gone.id);
+    for (const k of [...dirty]) if (k.endsWith('\n' + gone.id)) dirty.delete(k);
     const b = bases.get(gone.id); if (b) { cancelRender(b.job); freeCanvas(b.canvas); bases.delete(gone.id); }
     if (!own) coverDirty = true;
     saving = saving.then(() => store.deletePageData(m, gone.id, own ? lesson : undefined)).catch(console.error);
@@ -1027,6 +1199,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       ...classes.map((c) => ({ v: 'c:' + c.id, label: `${lesson && c.id === cls.id ? '✓ ' : ''}上課：${c.name}` })),
       { v: 'new', label: '＋ 新增班級' },
     ];
+    if (lesson && lesson.open && Object.keys(lesson.open).length) items.push({ v: 'cover', label: '遮罩全部蓋回（整份教材）' });
     if (lesson) {
       items.push({ v: 'back', label: '存回範本…' });
       items.push({ v: 'wipe', label: '清空本班在這份教材的筆跡…', danger: true });
@@ -1036,6 +1209,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (v === 'tpl') { if (lesson) hooks.onSwitch(null); return; }
     if (v.startsWith('c:')) { const id = v.slice(2); if (!lesson || id !== cls.id) hooks.onSwitch(id); return; }
     if (v === 'new') { const c = await newClass(); if (c && !closed) hooks.onSwitch(c.id); return; }
+    if (v === 'cover') { lesson.open = {}; saveMeta(true); sceneDirty = true; placeSel(); toast('遮罩已全部蓋回'); return; }
     if (v === 'back') return saveBack();
     if (v === 'wipe') return wipeLesson();
   };
@@ -1045,12 +1219,12 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const scope = await menuDialog({ title: '存回範本', items: [{ v: 'page', label: '只有這一頁' }, { v: 'all', label: '全部頁面' }] });
     if (!scope || closed) return;
     const targets = scope === 'page' ? [page] : pages.slice();
-    const n = targets.reduce((a, p) => a + (inkMap.get(p.id)?.length || 0), 0);
+    const n = targets.reduce((a, p) => a + (inkMap.get(p.id)?.length || 0) + (privMap.get(p.id)?.length || 0), 0);
     const own = targets.filter(isLessonPage);
     if (!n && !own.length) { toast('沒有本班筆跡可以存回'); return; }
     const ok = await confirmDialog({
       title: '存回範本？',
-      body: `${n} 筆本班筆跡${own.length ? `與 ${own.length} 頁本班加的頁面` : ''}會移到範本，所有班級都看得到；本班畫面看起來不變。`,
+      body: `${n} 筆本班筆跡（含老師專用）${own.length ? `與 ${own.length} 頁本班加的頁面` : ''}會移到範本，所有班級都看得到；本班畫面看起來不變。`,
       ok: '存回範本',
     });
     if (!ok || closed) return;
@@ -1066,14 +1240,16 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         m.pages.splice(at > 0 || anchor === null ? at : m.pages.length, 0, p);
         materialDirty = true;
       }
-      const mine = inkMap.get(p.id);
-      if (mine?.length) {
-        const base = baseInk.get(p.id) || [];
+      // 一般筆跡 → 範本；老師專用筆跡 → 範本的老師專用
+      for (const [from, to, toId, fromId] of [[inkMap, baseInk, store.LAYER_TEMPLATE, LAYER], [privMap, basePriv, store.privLayer(null), PRIV]]) {
+        const mine = from.get(p.id);
+        if (!mine?.length) continue;
+        const base = to.get(p.id) || [];
         base.push(...mine); base.sort((a, b) => a.z - b.z);
-        baseInk.set(p.id, base);
-        inkMap.set(p.id, []);
-        dirtyBase.add(p.id); dirty.add(p.id);
-        if (m.pages[0]?.id === p.id) coverDirty = true;
+        to.set(p.id, base);
+        from.set(p.id, []);
+        dirty.add(dk(toId, p.id)); dirty.add(dk(fromId, p.id));
+        if (fromId === LAYER && m.pages[0]?.id === p.id) coverDirty = true;
       }
       stacks.delete(p.id);
     }
@@ -1088,10 +1264,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     toast('已存回範本');
   }
   async function wipeLesson() {
-    const ok = await confirmDialog({ title: `清空「${cls.name}」的筆跡？`, body: '這個班在這份教材每一頁上寫的筆跡都會刪除，本班加的頁面會保留成空白頁。範本不受影響。', ok: '清空', danger: true });
+    const ok = await confirmDialog({ title: `清空「${cls.name}」的筆跡？`, body: '這個班在這份教材每一頁上寫的筆跡（含老師專用）都會刪除，本班加的頁面會保留成空白頁。範本不受影響。', ok: '清空', danger: true });
     if (!ok || closed) return;
     clearSel(); cancelInput();
-    for (const [pid, arr] of inkMap) if (arr.length) { inkMap.set(pid, []); dirty.add(pid); sidebar.invalidate(pid); }
+    for (const [mp, lid] of [[inkMap, LAYER], [privMap, PRIV]]) for (const [pid, arr] of mp) if (arr.length) { mp.set(pid, []); dirty.add(dk(lid, pid)); sidebar.invalidate(pid); }
     stacks.clear();
     bindPage();
     sceneDirty = liveDirty = true; ui();
