@@ -5,6 +5,8 @@
 import { GOOGLE_CLIENT_ID } from './config.js';
 
 export const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+// openid email：投影用的 Firebase 登入需要知道是哪個 Google 帳號（不是敏感權限）
+const SCOPES = `${SCOPE} openid email`;
 const TK = 'ts-gtoken';   // { token, exp }
 const AK = 'ts-google';   // { email, name }：連接過的帳號（中斷連線才清除）
 const GIS = 'https://accounts.google.com/gsi/client';
@@ -49,7 +51,7 @@ export function preload() {
 function init() {
   client = window.google.accounts.oauth2.initTokenClient({
     client_id: clientId(),
-    scope: SCOPE,
+    scope: SCOPES,
     callback: (r) => {
       const p = pending; pending = null;
       if (!p) return;
@@ -68,13 +70,14 @@ function init() {
 }
 
 /** 登入或重新取得權杖。一定要在點擊事件裡「同步」呼叫（中間不能 await），否則 Safari 會擋掉登入視窗。 */
-export function signIn() {
+/** @param {{select?: boolean}} [opt] select：顯示帳號選擇畫面（換帳號） */
+export function signIn(opt = {}) {
   if (!client) { preload(); return Promise.reject(new Error('Google 登入元件還在載入，請稍候再按一次')); }
   return new Promise((res, rej) => {
     pending?.rej(new Error('已取消'));
     pending = { res, rej };
     const a = account();
-    client.requestAccessToken({ prompt: a ? '' : 'consent', login_hint: a?.email || undefined });
+    client.requestAccessToken(opt.select ? { prompt: 'select_account' } : { prompt: a ? '' : 'consent', login_hint: a?.email || undefined });
   });
 }
 

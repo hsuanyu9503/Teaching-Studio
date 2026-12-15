@@ -13,7 +13,7 @@
 
 ```
 index.html                 進入點（PWA manifest 由 vite-plugin-pwa 產生）
-src/main.js                路由（#m-<id> 開教材，否則教材庫）、Service Worker 註冊
+src/main.js                路由（#m-<id> 開教材、#projector 投影端，否則教材庫）、Service Worker 註冊
 src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink / classes / lessons / sync）
 src/lib/store.js           備課檔的讀寫、PDF 匯入、刪除
 src/lib/ids.js             全域唯一 id、筆畫 z 順序
@@ -30,6 +30,10 @@ src/sync/auth.js           Google 登入（GIS token 模式，只要求 drive.ap
 src/sync/drive.js          Drive API v3（appDataFolder 的列出、上傳、下載、刪除）
 src/sync/sync.js           同步引擎：比對、上傳、下載、合併
 src/sync/config.js         Google OAuth 用戶端 ID（設定見 docs/GOOGLE_SETUP.md）
+src/live/fb.js             Firebase 登入（REST）、Realtime Database 寫入佇列與即時讀取（SSE）
+src/live/cast.js           老師端：把目前頁面的差異送到投影端
+src/live/config.js         Firebase 設定（設定見 docs/FIREBASE_SETUP.md）
+src/projector/projector.js 投影端畫面（#projector）
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -148,6 +152,30 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   （雲端若有其他裝置的變更，等回到教材庫再合併，不會覆蓋畫面上正在寫的內容）。
 - 上傳：4 MB 以下用 multipart，以上用可續傳上傳（resumable）。
 
+## 投影（Firebase Realtime Database）
+
+- 投影端是同一個網頁 App 的 `#projector` 路由，在教室電腦用老師的 Google 帳號登入。
+- 登入：Google 存取權杖（另外要求 `openid email`）→ Firebase `accounts:signInWithIdp` 換成 Firebase 帳號。
+  Firebase 的 refresh token 長期有效，ID token 過期會在背景自動換新，所以投影電腦登入一次就能一直連線。
+  不載入 Firebase SDK，全部用 REST：寫入用 multi-path `PATCH`，讀取用 Server-Sent Events。
+- 資料：`/rooms/<uid>`，安全規則限定只有同一個帳號能讀寫。
+
+  ```
+  on: true                         投影中
+  page: { id, type, fileId, index, w, h, bg, mid, lid,
+          b: { <strokeId>: stroke },   範本筆跡（上課模式墊在下面）
+          s: { <strokeId>: stroke } }  目前圖層筆跡
+  live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
+  view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
+  ```
+
+- 老師端在編輯畫面的每一幀比對「已送出」與目前狀態，只送差異：換頁送整頁、之後只送新增／刪除的筆畫
+  （以物件參照比對，移動與換色都會產生新物件）。網路工作都在 requestAnimationFrame 裡，不在筆的事件裡，
+  書寫手感不受影響。寫入佇列同時只送一個請求，等待中的更新合併成一次，網路慢時不會堆積，順序也有保證。
+- 投影端：PDF 從本機（IndexedDB）讀，沒有就從雲端硬碟下載那一個 `f-<id>.pdf`（不同步整個教材庫）。
+  老師放大時投影端跟著顯示同一範圍，PDF 重新算繪成清晰的點陣圖。全螢幕、游標自動隱藏、Wake Lock 防止休眠。
+- 之後：老師專用圖層（不送到投影端）、遮罩逐步揭示。
+
 ## 匯出 PDF
 
 - 用 pdf-lib（第一次匯出時才載入，也已預先快取，可離線）。
@@ -180,7 +208,7 @@ files/<id>.pdf  PDF 原檔
 
 | 功能 | 規劃 |
 | --- | --- |
-| 投影端 | 乾淨的唯讀頁面，不顯示工具面板。Firebase Realtime Database 只傳「目前教材、頁面 id、筆畫增刪」；PDF 由投影端自己從雲端硬碟讀取。老師專用圖層不送出。 |
+| 老師專用圖層、遮罩 | 老師專用圖層（`private:...`）不送到投影端；遮罩蓋住答案、上課時逐步揭示。 |
 | 課堂工具 | 計時器、抽籤、分組：獨立模組，資料（學生名單）掛在 `classes`。 |
 
 ## 繪製與效能

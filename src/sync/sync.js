@@ -296,6 +296,23 @@ async function downloadFile(k, Rf, putE) {
   await putE({ key: k, remoteId: Rf.id, version: Rf.version });
 }
 
+/**
+ * 只下載一個 PDF 原檔（投影端用：不需要整個教材庫）。
+ * @returns {Promise<boolean>} 雲端找不到時回傳 false
+ */
+export async function fetchFile(fileId) {
+  if (await db.get('files', fileId)) return true;
+  const name = nameOf('f:' + fileId);
+  const Rf = (await drive.list()).find((f) => f.name === name);
+  if (!Rf) return false;
+  let meta = {};
+  try { meta = JSON.parse(Rf.description || '{}'); } catch { /* ignore */ }
+  const b = await drive.download(Rf.id);
+  const blob = new Blob([await b.arrayBuffer()], { type: 'application/pdf' });
+  await db.put('files', { name: 'document.pdf', type: 'application/pdf', ...meta, size: blob.size, id: fileId, blob });
+  return true;
+}
+
 /** 中斷連線：登出並清掉同步記錄（本機資料保留；之後重新連線會與雲端合併） */
 export async function disconnect() {
   auth.signOut();
