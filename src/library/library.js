@@ -12,7 +12,7 @@ const fmtDate = (t) => { const d = new Date(t); return `${d.getFullYear()}/${d.g
 
 /**
  * @param {HTMLElement} root
- * @param {{open:(id:string)=>void}} hooks
+ * @param {{open:(id:string, classId?:string)=>void}} hooks
  */
 export async function openLibrary(root, hooks) {
   root.className = 'library';
@@ -36,8 +36,17 @@ export async function openLibrary(root, hooks) {
   let closed = false;
 
   async function render() {
-    const list = await store.listMaterials();
+    const [list, classes, lessons] = await Promise.all([store.listMaterials(), store.listClasses(), store.listAllLessons()]);
     if (closed) return;
+    // 每份教材已經上過的班級（依班級建立順序），顯示成卡片下方的捷徑
+    const order = new Map(classes.map((c, i) => [c.id, i]));
+    const byMat = new Map();
+    for (const l of lessons) {
+      if (!order.has(l.classId)) continue;
+      let a = byMat.get(l.materialId); if (!a) byMat.set(l.materialId, (a = []));
+      a.push(l.classId);
+    }
+    for (const a of byMat.values()) a.sort((x, y) => order.get(x) - order.get(y));
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
     if (!list.length) {
       grid.innerHTML = `<div class="lib-empty"><h2>還沒有教材</h2><p>按右上角「匯入 PDF」把講義或課本放進來，每一頁都可以直接書寫；原本的 PDF 不會被修改。</p></div>`;
@@ -51,6 +60,7 @@ export async function openLibrary(root, hooks) {
         <button class="card-open" aria-label="開啟 ${esc(m.title)}"><div class="cover" style="aspect-ratio:${p0 ? `${p0.w}/${p0.h}` : '4/3'}">${img}</div></button>
         <div class="card-meta"><div><h3>${esc(m.title)}</h3><small>${m.pages.length} 頁 · ${fmtDate(m.updatedAt)}</small></div>
         <button class="card-more" aria-label="${esc(m.title)} 的選項">${ICONS.dots}</button></div>
+        <div class="card-cls" role="group" aria-label="${esc(m.title)} 的上課紀錄">${(byMat.get(m.id) || []).map((cid) => { const n = classes[order.get(cid)].name; return `<button class="chip" data-class="${esc(cid)}" aria-label="上課：${esc(n)}（接續上次）" title="上課：${esc(n)}">${esc(n)}</button>`; }).join('')}<button class="chip chip-add" data-teach aria-label="選班級上課" title="選班級上課">${ICONS.plus}${byMat.has(m.id) ? '' : '<span>班級上課</span>'}</button></div>
       </article>`;
     }).join('');
     // 沒有封面的（剛匯入或內容有變）逐一補上
@@ -70,6 +80,21 @@ export async function openLibrary(root, hooks) {
     const card = e.target.closest('.card'); if (!card) return;
     const id = card.dataset.id;
     if (e.target.closest('.card-open')) { hooks.open(id); return; }
+    const chip = e.target.closest('[data-class]');
+    if (chip) { hooks.open(id, chip.dataset.class); return; }
+    if (e.target.closest('[data-teach]')) {
+      const classes = await store.listClasses();
+      const v = await menuDialog({ title: '要給哪個班上課？', items: [
+        ...classes.map((c) => ({ v: 'c:' + c.id, label: c.name })),
+        { v: 'newc', label: '＋ 新增班級' },
+      ] });
+      if (v?.startsWith('c:')) hooks.open(id, v.slice(2));
+      if (v === 'newc') {
+        const name = await promptDialog({ title: '新增班級', placeholder: '例如：三年二班', ok: '建立' });
+        if (name) { const c = await store.createClass(name); hooks.open(id, c.id); }
+      }
+      return;
+    }
     if (e.target.closest('.card-more')) {
       const m = await store.getMaterial(id); if (!m) return;
       const [classes, lessons] = await Promise.all([store.listClasses(), store.lessonsOfMaterial(id)]);
@@ -79,6 +104,7 @@ export async function openLibrary(root, hooks) {
         ...classes.map((c) => ({ v: 'c:' + c.id, label: `上課：${c.name}${has.has(c.id) ? '（接續上次）' : ''}` })),
         { v: 'newc', label: '＋ 新增班級並上課' },
         { v: 'export', label: '匯出 PDF…' },
+        ...(lessons.some((l) => classes.some((c) => c.id === l.classId)) ? [{ v: 'dell', label: '刪除某班的上課紀錄…' }] : []),
         { v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除', danger: true },
       ] });
       if (v === 'export') {
@@ -95,6 +121,14 @@ export async function openLibrary(root, hooks) {
         await exportPdfUI(id, cid);
       }
       if (v === 'open') hooks.open(id);
+      if (v === 'dell') {
+        const withRec = lessons.map((l) => ({ l, c: classes.find((c) => c.id === l.classId) })).filter((x) => x.c);
+        const lid = await menuDialog({ title: '刪除哪個班的上課紀錄？', items: withRec.map((x) => ({ v: x.l.id, label: x.c.name })) });
+        const x = withRec.find((y) => y.l.id === lid);
+        if (x && await confirmDialog({ title: `刪除「${x.c.name}」在這份教材的上課紀錄？`, body: '這個班在這份教材上寫的筆跡、上課時加的頁面都會刪除；範本、其他班和這個班的其他教材都不受影響。無法復原。', ok: '刪除', danger: true })) {
+          await store.deleteLesson(x.l.id); cloud.schedule(); toast('已刪除上課紀錄'); render();
+        }
+      }
       if (v?.startsWith('c:')) hooks.open(id, v.slice(2));
       if (v === 'newc') {
         const name = await promptDialog({ title: '新增班級', placeholder: '例如：三年二班', ok: '建立' });
