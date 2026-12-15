@@ -21,5 +21,6 @@ export const ICONS = {
   users: s('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5"/><circle cx="16.5" cy="9" r="2.6"/><path d="M15.5 14.6c2.6-.3 4.5 1.3 5 4.4"/>'),
   archive: s('<rect x="3.5" y="4" width="17" height="4.5" rx="1"/><path d="M5 8.5v10a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-10"/><path d="M10 12.5h4"/>'),
   cloud: s('<path d="M7 18.5h10.5a4 4 0 00.6-7.96A6 6 0 006.4 9.1 4.75 4.75 0 007 18.5z"/>'),
+  cast: s('<rect x="3" y="4.5" width="18" height="12" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/>'),
   dots: s('<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>'),
 };

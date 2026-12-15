@@ -113,10 +113,17 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 /* 直式 iPad（寬度不足時）把工具列收窄，維持一列 */
 @media (max-width:900px){
   #bar{gap:2px}
-  #bar button{min-width:40px}
-  #bar .sw,#bar .sz{min-width:32px;width:32px}
+  #bar button{min-width:36px;width:36px}
+  #bar .sw,#bar .sz{min-width:30px;width:30px}
   .sep{margin:0 2px}
-  #bar .ctx{max-width:5.5em;padding:0 8px}
+  #bar .ctx{max-width:5.5em;padding:0 8px;width:auto}
+}
+@media (max-width:780px){
+  #bar{gap:1px;padding:4px}
+  #bar button{min-width:33px;width:33px}
+  #bar .sw,#bar .sz{min-width:27px;width:27px}
+  .sep{margin:0 1px}
+  #bar .ctx{max-width:4.6em;padding:0 6px;width:auto}
 }
 
 /* 工具轉盤：以筆尖為圓心的 C 形弧帶（仿 Apple Pencil 工具盤），項目沿弧由上往下排列 */
@@ -149,3 +156,29 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .chip-add{display:inline-flex;align-items:center;gap:2px;padding:0 10px 0 6px;color:var(--mute);font-weight:500;background:none;box-shadow:inset 0 0 0 1px var(--line)}
 .chip-add svg{width:18px;height:18px}
 .chip-add:not(:has(span)){padding:0 7px}
+
+#bar .casting{background:#1b8a3a;color:#fff}
+
+/* 投影端 */
+.projector{position:fixed;inset:0;background:#000;overflow:hidden;color:#e8eef0}
+.projector canvas{position:absolute;left:0;top:0}
+.projector.idle{cursor:none}
+#pj-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:24px;font-size:20px;line-height:1.6;background:rgba(0,0,0,.72)}
+#pj-msg h1{font-size:34px;margin:0 0 6px}
+#pj-msg p{margin:0}
+#pj-msg small{color:#97a3a8;font-size:15px}
+#pj-msg .btn{font-size:18px;height:52px;padding:0 26px}
+#pj-corner{position:absolute;right:14px;top:12px;display:flex;align-items:center;gap:10px;transition:opacity .4s}
+.projector.idle #pj-corner{opacity:0}
+#pj-full{background:rgba(255,255,255,.14);color:#fff;border-radius:10px;height:36px;padding:0 14px;font-size:14px}
+#pj-dot{width:10px;height:10px;border-radius:50%;background:#666}
+#pj-dot[data-s=live]{background:#2fb35a}
+#pj-dot[data-s=offline],#pj-dot[data-s=denied]{background:#d62828}
+body.pj-on #toast{display:none}
+#pj-note{position:absolute;left:14px;bottom:12px;max-width:calc(100% - 28px);display:flex;align-items:center;gap:12px;padding:8px 10px 8px 14px;border-radius:12px;background:rgba(20,24,26,.86);color:#e8eef0;font-size:15px;line-height:1.4}
+#pj-note .btn{height:34px;padding:0 14px;font-size:14px;background:#2a7fff;color:#fff;border-radius:9px}
+#pj-msg .pj-acct{font-size:17px;color:#c9d3d6}
+#pj-msg .pj-acct b{color:#fff}
+#pj-msg .pj-warn{color:#ff8a80;font-size:17px}
+#pj-msg .pj-minor{background:rgba(255,255,255,.14);color:#e8eef0;font-size:15px;height:40px;padding:0 18px}
+#bar .cast-err{background:#d62828;color:#fff}
