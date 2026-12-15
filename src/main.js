@@ -1,6 +1,7 @@
 import './styles.css';
 import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';
+import { openProjector } from './projector/projector.js';
 import { toast } from './ui/dialog.js';
 import { preload } from './sync/auth.js';
 import { sync } from './sync/sync.js';
@@ -20,7 +21,8 @@ function route() {
     const classId = mt?.[2] ? decodeURIComponent(mt[2]) : null;
     const href = (mid, cid) => 'm-' + encodeURIComponent(mid) + (cid ? '/c-' + encodeURIComponent(cid) : '');
     try {
-      if (id) closeCurrent = await openEditor(app, id, { onExit: () => go(''), onSwitch: (cid) => go(href(id, cid)) }, { classId });
+      if (location.hash === '#projector') closeCurrent = await openProjector(app);
+      else if (id) closeCurrent = await openEditor(app, id, { onExit: () => go(''), onSwitch: (cid) => go(href(id, cid)) }, { classId });
       else closeCurrent = await openLibrary(app, { open: (mid, cid) => go(href(mid, cid)) });
     } catch (e) {
       console.error(e);

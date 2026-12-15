@@ -10,6 +10,9 @@ import { createSidebar } from './sidebar.js';
 import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 import * as cloud from '../sync/sync.js';
+import * as auth from '../sync/auth.js';
+import * as fb from '../live/fb.js';
+import * as cast from '../live/cast.js';
 
 const PREF_KEY = 'ts-prefs-v1';
 
@@ -35,6 +38,7 @@ const TEMPLATE = `
   <span class="sep"></span>
   <button id="undo" aria-label="復原" title="復原 (⌘Z)">${ICONS.undo}</button>
   <button id="redo" aria-label="重做" title="重做 (⇧⌘Z)">${ICONS.redo}</button>
+  <button id="b-cast" aria-label="投影" title="投影">${ICONS.cast}</button>
   <button id="more" aria-label="設定" title="設定">${ICONS.more}</button>
 </div>
 <aside id="side" hidden aria-label="頁面">
@@ -397,8 +401,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function frame(now) {
     if (closed) return;
     if (anim) stepAnim(now);
-    if (sceneDirty) { sceneDirty = false; drawScene(); }
+    if (sceneDirty) { sceneDirty = false; drawScene(); caster?.markDirty(); }
     if (liveDirty) { liveDirty = false; drawLive(); }
+    if (caster && !swipeDx && !anim) castTick();
     requestAnimationFrame(frame);
   }
 
@@ -871,6 +876,44 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   };
   $('o-clear').onclick = () => { if (!strokes.length) return; clearSel(); commit({ rm: strokes.slice(), add: [] }); closePanel(); };
   $('b-home').onclick = () => hooks.onExit();
+
+  // ---------- 投影 ----------
+  let caster = null;
+  function castTick() {
+    const x0 = Math.max(0, -view.x / view.k), y0 = Math.max(0, -view.y / view.k);
+    const x1 = Math.min(page.w, (W - view.x) / view.k), y1 = Math.min(page.h, (H - view.y) / view.k);
+    const whole = (x1 - x0) >= page.w * .97 && (y1 - y0) >= page.h * .97;
+    caster.tick({
+      page, mid: m.id, lid: lesson?.id || null, strokes, base: baseInk?.get(page.id),
+      drawing,
+      view: whole || x1 <= x0 || y1 <= y0 ? null : [x0, y0, x1, y1],
+    });
+  }
+  function castUi() { $('b-cast').classList.toggle('casting', !!caster); }
+  function startCast() {
+    caster = cast.start(); castUi(); liveDirty = true;
+    cloud.schedule(300); // 投影端要從雲端硬碟讀 PDF：確保已上傳
+    toast('投影中。在教室電腦打開 Teaching Studio 網址後面加上 #projector', 5000);
+  }
+  async function connectCast(needGoogle) {
+    try {
+      if (needGoogle) await auth.signIn();
+      await fb.signInWithGoogle();
+      startCast();
+    } catch (e) { toast(e?.message || String(e), 6000); }
+  }
+  $('b-cast').onclick = async () => {
+    if (!fb.configured()) { toast('還沒設定投影用的 Firebase，請看 docs/FIREBASE_SETUP.md', 5000); return; }
+    if (caster) {
+      const v = await menuDialog({ title: `投影中${caster.error ? '（連線中斷，重試中…）' : ''}\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [{ v: 'stop', label: '停止投影', danger: true }] });
+      if (v === 'stop') { caster.stop(); caster = null; cast.stopWanted(); castUi(); toast('已停止投影'); }
+      return;
+    }
+    if (fb.signedIn()) { startCast(); return; }
+    // 需要 Google 登入時，必須在點擊當下（不能先 await）開登入視窗
+    connectCast(!auth.token());
+  };
+  if (cast.wanted() && fb.configured() && fb.signedIn()) caster = cast.start();
   $('o-export').onclick = async () => {
     closePanel(); clearSel();
     toast('正在匯出 PDF…', 0);
@@ -1055,6 +1098,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   on(window, 'pagehide', () => { flushMeta(); flush(); });
 
   ctxLabel();
+  castUi();
+  cloud.schedule(1500); // 剛匯入的 PDF 盡快上傳，投影端才讀得到
   cloud.setOpen(lesson ? ['m:' + m.id, 'l:' + lesson.id] : ['m:' + m.id]);
   resize();
   if (prefs.side) sidebar.show();

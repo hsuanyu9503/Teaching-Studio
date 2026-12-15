@@ -5,6 +5,8 @@
 import { GOOGLE_CLIENT_ID } from './config.js';
 
 export const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+// openid email：投影用的 Firebase 登入需要知道是哪個 Google 帳號（不是敏感權限）
+const SCOPES = `${SCOPE} openid email`;
 const TK = 'ts-gtoken';   // { token, exp }
 const AK = 'ts-google';   // { email, name }：連接過的帳號（中斷連線才清除）
 const GIS = 'https://accounts.google.com/gsi/client';
@@ -49,7 +51,7 @@ export function preload() {
 function init() {
   client = window.google.accounts.oauth2.initTokenClient({
     client_id: clientId(),
-    scope: SCOPE,
+    scope: SCOPES,
     callback: (r) => {
       const p = pending; pending = null;
       if (!p) return;
