@@ -9,6 +9,7 @@ import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
 import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
+import * as cloud from '../sync/sync.js';
 
 const PREF_KEY = 'ts-prefs-v1';
 
@@ -180,6 +181,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         if (coverDirty) m.cover = null;
         if (lesson) { await store.saveLesson(lesson); if (md || coverDirty) await store.saveMaterial(m); }
         else await store.saveMaterial(m);
+        cloud.schedule();
       } catch (e) {
         console.error(e);
         toast('儲存失敗：' + (e?.message || e) + '。裝置空間可能不足。', 6000);
@@ -200,7 +202,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     clearTimeout(metaT);
     if (!metaPending) return;
     metaPending = false;
-    saving = saving.then(() => (lesson ? store.saveLesson(lesson, touch) : store.saveMaterial(m, touch))).catch(console.error);
+    saving = saving.then(() => (lesson ? store.saveLesson(lesson, touch) : store.saveMaterial(m, touch))).then(() => { if (touch) cloud.schedule(); }).catch(console.error);
   }
 
   // ---------- 版面與視角 ----------
@@ -1053,6 +1055,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   on(window, 'pagehide', () => { flushMeta(); flush(); });
 
   ctxLabel();
+  cloud.setOpen(lesson ? ['m:' + m.id, 'l:' + lesson.id] : ['m:' + m.id]);
   resize();
   if (prefs.side) sidebar.show();
   setPage(pageIdx);
@@ -1067,6 +1070,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     await flush();
     if (coverDirty) { m.cover = null; await store.saveMaterial(m, false).catch(console.error); }
     await saving;
+    cloud.setOpen([]);
     for (const b of bases.values()) { cancelRender(b.job); freeCanvas(b.canvas); }
     bases.clear();
     cancelRender(tileJob); if (tile) freeCanvas(tile.canvas);

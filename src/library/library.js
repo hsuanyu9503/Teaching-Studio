@@ -3,6 +3,8 @@ import * as store from '../lib/store.js';
 import { makeCover } from '../editor/pagepaint.js';
 import { confirmDialog, promptDialog, menuDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { closeAll } from '../pdf/pdf.js';
+import * as cloud from '../sync/sync.js';
+import * as auth from '../sync/auth.js';
 import { ICONS } from '../ui/icons.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -18,6 +20,7 @@ export async function openLibrary(root, hooks) {
   <header class="lib-head">
     <h1>教材庫</h1>
     <div class="lib-act">
+      <button class="btn cloud" id="l-cloud">${ICONS.cloud}<span>雲端</span></button>
       <button class="btn" id="l-backup">${ICONS.archive}<span>備份</span></button>
       <input id="l-restore" type="file" accept=".zip,application/zip" hidden>
       <button class="btn" id="l-classes">${ICONS.users}<span>班級</span></button>
@@ -127,6 +130,48 @@ export async function openLibrary(root, hooks) {
   }
   showLast();
 
+  // ---------- 雲端同步 ----------
+  const cloudBtn = root.querySelector('#l-cloud');
+  const hm = (t) => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  let seenRev = cloud.getStatus().rev;
+  const offStatus = cloud.onStatus((st) => {
+    const txt = { unconfigured: '雲端', off: '連接雲端', auth: '重新連線', syncing: '同步中…', error: '同步失敗', idle: st.lastAt ? `已同步 ${hm(st.lastAt)}` : '雲端' }[st.state];
+    cloudBtn.querySelector('span').textContent = txt;
+    cloudBtn.dataset.state = st.state;
+    cloudBtn.title = st.state === 'syncing' ? st.detail : st.state === 'error' ? st.error : '';
+    if (st.rev !== seenRev) { seenRev = st.rev; if (!closed) render(); }
+  });
+  cloud.refresh();
+  if (auth.token()) cloud.sync();
+  async function connectAndSync() {
+    // 這裡必須在點擊事件內直接呼叫（中間不能 await），Safari 才會開登入視窗
+    try { await auth.signIn(); }
+    catch (e) { toast(e?.message || String(e), 5000); cloud.refresh(); return; }
+    await cloud.sync();
+    const st = cloud.getStatus();
+    if (st.state === 'idle') toast(`已與 ${st.account?.email || 'Google 雲端硬碟'} 同步`);
+    else if (st.state === 'error') toast('同步失敗：' + st.error, 6000);
+  }
+  cloudBtn.onclick = async () => {
+    const st = cloud.getStatus();
+    if (st.state === 'unconfigured') { toast('還沒設定 Google 用戶端 ID，請看 docs/GOOGLE_SETUP.md', 5000); return; }
+    if (st.state === 'syncing') { toast(st.detail || '同步中…'); return; }
+    if (!auth.token()) { connectAndSync(); return; }
+    const v = await menuDialog({ title: `${st.account?.email || 'Google 雲端硬碟'}${st.lastAt ? `\n上次同步 ${fmtDate(st.lastAt)} ${hm(st.lastAt)}` : ''}`, items: [
+      { v: 'sync', label: '立即同步' },
+      { v: 'off', label: '中斷連線（這台裝置）', danger: true },
+    ] });
+    if (v === 'sync') {
+      await cloud.sync();
+      const s2 = cloud.getStatus();
+      toast(s2.state === 'idle' ? '同步完成' : s2.state === 'error' ? '同步失敗：' + s2.error : '需要重新連線', s2.state === 'idle' ? 2000 : 6000);
+    }
+    if (v === 'off') {
+      const ok = await confirmDialog({ title: '中斷雲端同步？', body: '這台裝置不再同步。這台裝置和雲端硬碟上的資料都會保留；之後重新連線會自動合併。', ok: '中斷連線', danger: true });
+      if (ok) { await cloud.disconnect(); toast('已中斷連線'); }
+    }
+  };
+
   // 備份與還原
   const restoreInput = root.querySelector('#l-restore');
   root.querySelector('#l-backup').onclick = async () => {
@@ -229,6 +274,7 @@ export async function openLibrary(root, hooks) {
   await render();
   return function close() {
     closed = true;
+    offStatus();
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
     root.innerHTML = '';
   };

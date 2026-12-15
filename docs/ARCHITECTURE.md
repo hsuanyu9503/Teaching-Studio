@@ -14,7 +14,7 @@
 ```
 index.html                 進入點（PWA manifest 由 vite-plugin-pwa 產生）
 src/main.js                路由（#m-<id> 開教材，否則教材庫）、Service Worker 註冊
-src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink）
+src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink / classes / lessons / sync）
 src/lib/store.js           備課檔的讀寫、PDF 匯入、刪除
 src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
@@ -26,6 +26,10 @@ src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新�
 src/export/pdfexport.js    匯出 PDF（pdf-lib，動態載入）
 src/export/backup.js       完整備份檔的產生與還原
 src/export/zip.js          不壓縮的 zip 寫入／讀取（備份檔格式）
+src/sync/auth.js           Google 登入（GIS token 模式，只要求 drive.appdata）
+src/sync/drive.js          Drive API v3（appDataFolder 的列出、上傳、下載、刪除）
+src/sync/sync.js           同步引擎：比對、上傳、下載、合併
+src/sync/config.js         Google OAuth 用戶端 ID（設定見 docs/GOOGLE_SETUP.md）
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -37,7 +41,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 空白頁預設 1600 × 1000；在某頁後面插入空白頁時，沿用該頁的尺寸。
 - 筆畫點以世界座標存（小數兩位），與螢幕解析度、縮放無關。投影端、縮圖、匯出都直接用同一份資料重畫。
 
-## 資料結構（IndexedDB `teaching-studio`，版本 2）
+## 資料結構（IndexedDB `teaching-studio`，版本 3）
 
 ### `materials`：備課範本（keyPath `id`）
 
@@ -105,6 +109,45 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 刪除班級會一併刪除它在所有教材上的上課紀錄與筆跡；刪除教材也會刪除各班的上課紀錄。
 - 路由：`#m-<教材id>` 備課、`#m-<教材id>/c-<班級id>` 上課。
 
+### `sync`：雲端同步記錄（keyPath `key`，v3 新增）
+
+每個同步項目一筆：`{ key, remoteId, version, hash?, ids?, pids? }`，另有 `{ key:'_account', email }`。見下方「雲端同步」。
+
+## 雲端同步（Google 雲端硬碟 appDataFolder）
+
+- 登入：Google Identity Services 的 token 模式，範圍只有 `drive.appdata`。權杖 1 小時失效，網頁無法在背景續期，
+  失效後教材庫的雲端按鈕顯示「重新連線」，點一下（使用者點擊才能開登入視窗）就會續期並同步。
+- 雲端一個項目一個檔案：
+
+  | 檔名 | 內容 |
+  | --- | --- |
+  | `f-<id>.pdf` | PDF 原檔（不會改；檔案資訊放在 Drive 的 description） |
+  | `c-<id>.json.gz` | 班級 |
+  | `m-<id>.json.gz` | 教材（頁面清單）+ 範本圖層筆跡 |
+  | `l-<id>.json.gz` | 上課紀錄（班級專屬頁）+ 本班圖層筆跡 |
+
+  封面、`lastPageId`（上次看到第幾頁）是每台裝置自己的，不同步。
+- `sync` store 記下每個項目上次同步時的雲端版本（Drive `version`）、內容 SHA-256、所有筆畫 id 與頁面 id。
+
+  | 本機 | 雲端 | 做法 |
+  | --- | --- | --- |
+  | 有改 | 沒改 | 上傳 |
+  | 沒改 | 有改 | 下載覆蓋本機 |
+  | 有改 | 有改 | 合併後寫入本機並上傳 |
+  | 沒改 | 被刪 | 本機也刪 |
+  | 被刪 | 沒改 | 雲端也刪 |
+  | 有改 | 被刪 | 保留並重新上傳 |
+  | 被刪 | 有改 | 從雲端下載回來 |
+
+- 合併：以上次同步的筆畫 id 做三方合併。兩邊新增的筆畫都保留；任一邊刪掉（或擦掉）的筆畫不會被救回來；
+  同一筆畫兩邊都改（移動、換色）時以 `updatedAt` 較新的一邊為準。頁面清單也是三方合併。
+- 順序：PDF 原檔 → 班級 → 教材 → 上課紀錄；PDF 的刪除放最後，仍被任何教材使用就不刪。
+- 安全措施：換 Google 帳號或「中斷連線」會清掉同步記錄（之後重新連線視為第一次，與雲端做聯集合併，不刪任何東西）；
+  雲端資料夾整個是空的但本機有同步記錄（例如在雲端硬碟設定刪除了 App 資料）時，同樣視為第一次、全部重新上傳。
+- 何時同步：開啟教材庫、按雲端按鈕、恢復網路連線時；書寫中停筆 8 秒後只上傳正在編輯的教材／上課紀錄
+  （雲端若有其他裝置的變更，等回到教材庫再合併，不會覆蓋畫面上正在寫的內容）。
+- 上傳：4 MB 以下用 multipart，以上用可續傳上傳（resumable）。
+
 ## 匯出 PDF
 
 - 用 pdf-lib（第一次匯出時才載入，也已預先快取，可離線）。
@@ -137,7 +180,6 @@ files/<id>.pdf  PDF 原檔
 
 | 功能 | 規劃 |
 | --- | --- |
-| 雲端同步 | Google 登入後同步到 `appDataFolder`：教材 JSON、每頁筆跡 JSON、原始 PDF。以 `updatedAt` 和筆畫 id 合併。 |
 | 投影端 | 乾淨的唯讀頁面，不顯示工具面板。Firebase Realtime Database 只傳「目前教材、頁面 id、筆畫增刪」；PDF 由投影端自己從雲端硬碟讀取。老師專用圖層不送出。 |
 | 課堂工具 | 計時器、抽籤、分組：獨立模組，資料（學生名單）掛在 `classes`。 |
 

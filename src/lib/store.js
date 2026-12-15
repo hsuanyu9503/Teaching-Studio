@@ -170,6 +170,14 @@ export async function deleteClass(id) {
   }
   await db.batch(ops);
 }
+/** 刪除一筆上課紀錄與它的筆跡 */
+export async function deleteLesson(id) {
+  const l = await db.get('lessons', id);
+  if (!l) return;
+  const layer = lessonLayer(id);
+  const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
+  await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => r.layerId === layer).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
+}
 /** 取得（沒有就建立）某班使用某份教材的上課紀錄 */
 export async function getLesson(materialId, classId, create = true) {
   const list = await db.getAllByIndex('lessons', 'materialId', materialId);

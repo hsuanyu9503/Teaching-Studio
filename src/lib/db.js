@@ -3,7 +3,7 @@
 // 資料結構說明請看 docs/ARCHITECTURE.md。
 
 const DB_NAME = 'teaching-studio';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 /** @type {Promise<IDBDatabase>|null} */
 let dbp = null;
@@ -33,6 +33,8 @@ export function openDB() {
         s.createIndex('materialId', 'materialId');
         s.createIndex('classId', 'classId');
       }
+      // v3：雲端同步的記錄（每個項目上次同步時的雲端檔案 id、版本、內容雜湊）
+      if (!db.objectStoreNames.contains('sync')) db.createObjectStore('sync', { keyPath: 'key' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -75,6 +77,7 @@ export async function put(store, value) {
 }
 /** 在同一個 transaction 裡寫入多個 store。ops: [{store, put?, del?}] */
 export async function batch(ops) {
+  if (!ops.length) return;
   const db = await openDB();
   const names = [...new Set(ops.map((o) => o.store))];
   const tx = db.transaction(names, 'readwrite');
@@ -83,6 +86,12 @@ export async function batch(ops) {
     if (o.put !== undefined) s.put(o.put);
     else if (o.del !== undefined) s.delete(o.del);
   }
+  return done(tx);
+}
+export async function clear(store) {
+  const db = await openDB();
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).clear();
   return done(tx);
 }
 /** 刪除某個 index 對應的所有紀錄 */

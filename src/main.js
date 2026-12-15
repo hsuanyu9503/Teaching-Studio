@@ -2,6 +2,9 @@ import './styles.css';
 import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';
 import { toast } from './ui/dialog.js';
+import { preload } from './sync/auth.js';
+import { sync } from './sync/sync.js';
+import { token } from './sync/auth.js';
 
 const app = document.getElementById('app');
 let closeCurrent = null;
@@ -40,6 +43,9 @@ if (!('indexedDB' in window)) {
   app.innerHTML = '<p style="padding:24px">這個瀏覽器無法在本機儲存資料（IndexedDB 不可用），請改用 Safari 並關閉無痕瀏覽。</p>';
 } else {
   route();
+  // 雲端同步：先載入 Google 登入元件（登入要在點擊當下開視窗，不能等下載）
+  preload();
+  addEventListener('online', () => { if (token()) sync(); });
 }
 
 // PWA：註冊 Service Worker（內嵌預覽等不支援的環境會略過）

@@ -91,6 +91,10 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .lib-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;max-width:1240px;margin:0 auto 24px}
 .lib-head h1{font-size:34px;line-height:1.05;margin:0;font-weight:700;letter-spacing:.02em}
 .lib-act{display:flex;gap:10px;flex-wrap:wrap}
+.cloud[data-state=auth],.cloud[data-state=error]{color:var(--danger);border-color:currentColor}
+.cloud[data-state=syncing] svg{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+.dlg h2{white-space:pre-line}
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:28px 22px;max-width:1240px;margin:0 auto}
 .card{display:flex;flex-direction:column;gap:8px}
 .card-open{display:block;height:auto;padding:0;border-radius:6px;width:100%}
