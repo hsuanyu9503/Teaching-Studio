@@ -70,13 +70,14 @@ function init() {
 }
 
 /** 登入或重新取得權杖。一定要在點擊事件裡「同步」呼叫（中間不能 await），否則 Safari 會擋掉登入視窗。 */
-export function signIn() {
+/** @param {{select?: boolean}} [opt] select：顯示帳號選擇畫面（換帳號） */
+export function signIn(opt = {}) {
   if (!client) { preload(); return Promise.reject(new Error('Google 登入元件還在載入，請稍候再按一次')); }
   return new Promise((res, rej) => {
     pending?.rej(new Error('已取消'));
     pending = { res, rej };
     const a = account();
-    client.requestAccessToken({ prompt: a ? '' : 'consent', login_hint: a?.email || undefined });
+    client.requestAccessToken(opt.select ? { prompt: 'select_account' } : { prompt: a ? '' : 'consent', login_hint: a?.email || undefined });
   });
 }
 

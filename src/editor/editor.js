@@ -888,8 +888,14 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       drawing,
       view: whole || x1 <= x0 || y1 <= y0 ? null : [x0, y0, x1, y1],
     });
+    const err = caster.error;
+    if (!!err !== castErr) {
+      castErr = !!err; castUi();
+      if (err?.denied && !castDeniedShown) { castDeniedShown = true; toast('投影送不出去：Firebase 拒絕寫入。請確認資料庫的「規則」已貼上並發布（docs/FIREBASE_SETUP.md 第 5 步）', 8000); }
+    }
   }
-  function castUi() { $('b-cast').classList.toggle('casting', !!caster); }
+  let castErr = false, castDeniedShown = false;
+  function castUi() { $('b-cast').classList.toggle('casting', !!caster && !castErr); $('b-cast').classList.toggle('cast-err', !!caster && castErr); }
   function startCast() {
     caster = cast.start(); castUi(); liveDirty = true;
     cloud.schedule(300); // 投影端要從雲端硬碟讀 PDF：確保已上傳
@@ -905,8 +911,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   $('b-cast').onclick = async () => {
     if (!fb.configured()) { toast('還沒設定投影用的 Firebase，請看 docs/FIREBASE_SETUP.md', 5000); return; }
     if (caster) {
-      const v = await menuDialog({ title: `投影中${caster.error ? '（連線中斷，重試中…）' : ''}\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [{ v: 'stop', label: '停止投影', danger: true }] });
-      if (v === 'stop') { caster.stop(); caster = null; cast.stopWanted(); castUi(); toast('已停止投影'); }
+      const er = caster.error;
+      const v = await menuDialog({ title: `${er ? (er.denied ? '投影送不出去：Firebase 拒絕寫入（請檢查資料庫規則是否已發布）' : `投影連線中斷，重試中…（${er.message}）`) : '投影中'}\n帳號：${fb.user()?.email || '（未知）'}（教室電腦要登入同一個）\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [{ v: 'stop', label: '停止投影', danger: true }] });
+      if (v === 'stop') { caster.stop(); caster = null; castErr = false; cast.stopWanted(); castUi(); toast('已停止投影'); }
       return;
     }
     if (fb.signedIn()) { startCast(); return; }

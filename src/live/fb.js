@@ -104,15 +104,16 @@ export function createWriter() {
       let t = await idToken();
       let r = await fetch(`${base()}/${roomPath()}.json?auth=${encodeURIComponent(t)}&print=silent`, { method: 'PATCH', body: JSON.stringify(body) });
       if (r.status === 401) { t = await idToken(true); r = await fetch(`${base()}/${roomPath()}.json?auth=${encodeURIComponent(t)}&print=silent`, { method: 'PATCH', body: JSON.stringify(body) }); }
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) { const e = new Error(r.status === 401 || r.status === 403 ? 'Firebase 拒絕寫入（安全規則）' : 'HTTP ' + r.status); e.denied = r.status === 401 || r.status === 403; throw e; }
       writer.error = null;
     } catch (e) {
       writer.error = e;
+      writer.onError?.(e);
       // 失敗：把這次的內容放回去（較新的更新優先），稍後重試
       const newer = pending; pending = null;
       for (const [k, v] of Object.entries(body)) add(k, v);
       if (newer) for (const [k, v] of Object.entries(newer)) add(k, v);
-      if (!(e instanceof NeedLogin)) { clearTimeout(timer); timer = setTimeout(pump, 2000); }
+      if (!(e instanceof NeedLogin)) { clearTimeout(timer); timer = setTimeout(pump, e.denied ? 10000 : 2000); }
     } finally {
       busy = false;
     }
@@ -152,14 +153,21 @@ export function listen(onData, onState) {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
       if (kind === 'put') setAt(msg.path, msg.data);
       else for (const [k, v] of Object.entries(msg.data || {})) setAt(msg.path.replace(/\/$/, '') + '/' + k, v);
-      retry = 0; onState?.('live');
+      retry = 0;
       onData(tree, msg);
+      onState?.('live');
     };
     es.addEventListener('put', handle('put'));
     es.addEventListener('patch', handle('patch'));
     es.addEventListener('auth_revoked', () => { es.close(); idToken(true).then(connect, () => onState?.('login')); });
     es.addEventListener('cancel', () => { es.close(); onState?.('denied'); schedule(); });
-    es.onerror = () => { if (es.readyState === EventSource.CLOSED) { onState?.('offline'); schedule(); } else onState?.('offline'); };
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) { onState?.('offline'); return; }
+      // 連線被拒：分辨是安全規則不允許（401/403）還是網路問題
+      fetch(`${base()}/${roomPath()}.json?auth=${encodeURIComponent(t)}&shallow=true`).then((r) => {
+        if (r.status === 401 || r.status === 403) { onState?.('denied'); idToken(true).catch(() => {}); } else onState?.('offline');
+      }, () => onState?.('offline')).finally(schedule);
+    };
   }
   function schedule() {
     clearTimeout(timer);

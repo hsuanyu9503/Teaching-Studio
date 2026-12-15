@@ -14,6 +14,7 @@ export async function openProjector(root) {
   root.innerHTML = `
     <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
     <div id="pj-msg" hidden></div>
+    <div id="pj-note" hidden></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -33,8 +34,16 @@ export async function openProjector(root) {
     const el = $('pj-msg');
     if (!html) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
-    el.innerHTML = `<div>${html}</div>${btn ? `<button class="btn btn-main" id="pj-btn">${esc(btn.label)}</button>` : ''}`;
+    el.innerHTML = `<div>${html}</div>${btn ? `<button class="btn ${btn.minor ? 'pj-minor' : 'btn-main'}" id="pj-btn">${esc(btn.label)}</button>` : ''}`;
     if (btn) $('pj-btn').onclick = btn.onClick;
+  }
+  // 不擋住畫面的小提示（PDF 還在下載等）：筆跡照樣看得到
+  function note(html, btn) {
+    const el = $('pj-note');
+    if (!html) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = `<span>${html}</span>${btn ? `<button class="btn" id="pj-nbtn">${esc(btn.label)}</button>` : ''}`;
+    if (btn) $('pj-nbtn').onclick = btn.onClick;
   }
   function dot(s) {
     state = s;
@@ -48,16 +57,18 @@ export async function openProjector(root) {
     if (!fb.signedIn() || state === 'login') {
       return msg('<h1>Teaching Studio 投影</h1><p>請用和老師 iPad 相同的 Google 帳號登入。<br>登入一次後，這台電腦之後打開就會自動連線。</p>', { label: '用 Google 帳號登入', onClick: login });
     }
-    if (state === 'denied') return msg('<p>沒有讀取權限。請確認 Firebase 的資料庫安全規則（docs/FIREBASE_SETUP.md）。</p>');
+    const u = fb.user();
+    note(null);
+    if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount });
     if (!tree?.on || !tree.page) {
-      const u = fb.user();
-      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><small>${esc(u?.email || '')}${state === 'offline' ? '　·　連線中斷，重新連線中…' : ''}</small>`);
+      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
     }
     if (missing?.fileId === tree.page.fileId) {
-      if (missing.status === 'auth') return msg('<p>需要重新連線 Google 雲端硬碟，才能下載這份教材的 PDF。</p>', { label: '重新連線 Google', onClick: relogin });
-      if (missing.status === 'loading') return msg('<p>正在從雲端硬碟下載這份教材的 PDF…</p>');
-      if (missing.status === 'notfound') return msg('<p>這份 PDF 還沒上傳到雲端硬碟。<br><small>請讓老師的 iPad 連上網路並回到教材庫同步一次；這裡會自動重試。</small></p>');
-      return msg(`<p>無法讀取 PDF：${esc(missing.msg || '')}</p>`, { label: '重試', onClick: () => { missing = null; baseDirty = true; } });
+      msg(null);
+      if (missing.status === 'auth') return note('要重新連線 Google 雲端硬碟才能顯示 PDF', { label: '重新連線', onClick: relogin });
+      if (missing.status === 'loading') return note('正在從雲端硬碟下載 PDF…');
+      if (missing.status === 'notfound') return note('PDF 還沒上傳到雲端硬碟：請在 iPad 教材庫按雲端按鈕同步一次（這裡會自動重試）');
+      return note(`無法讀取 PDF：${esc(missing.msg || '')}`, { label: '重試', onClick: () => { missing = null; baseDirty = true; showMessage(); } });
     }
     msg(null);
   }
@@ -70,6 +81,12 @@ export async function openProjector(root) {
       .then(() => fb.signInWithGoogle())
       .then(() => { state = 'idle'; listen(); requestWake(); })
       .catch((e) => msg(`<p>${esc(e?.message || String(e))}</p>`, { label: '再試一次', onClick: login }));
+  }
+  function switchAccount() {
+    // 換帳號：清掉這台電腦的登入，再用 Google 帳號選擇畫面登入（必須在點擊當下）
+    auth.signIn({ select: true })
+      .then(() => { conn?.close(); conn = null; tree = null; fb.signOut(); inkDirty = baseDirty = true; return fb.signInWithGoogle(); })
+      .then(() => { state = 'idle'; listen(); }, (e) => { if (!/取消|關閉/.test(e?.message || '')) msg(`<p>${esc(e?.message || String(e))}</p>`, { label: '再試一次', onClick: login }); else showMessage(); });
   }
   function relogin() {
     auth.signIn().then(() => { missing = null; baseDirty = true; showMessage(); }, (e) => { missing = { ...missing, status: 'auth', msg: e?.message }; showMessage(); });
@@ -170,8 +187,9 @@ export async function openProjector(root) {
   }
   function frame() {
     if (closed) return;
-    if (baseDirty) { baseDirty = false; drawBase(); }
-    if (inkDirty) { inkDirty = false; drawInk(); }
+    // 畫圖出錯也不能讓迴圈停掉，否則投影端就不再更新
+    try { if (baseDirty) { baseDirty = false; drawBase(); } } catch (e) { console.error(e); }
+    try { if (inkDirty) { inkDirty = false; drawInk(); } } catch (e) { console.error(e); }
     requestAnimationFrame(frame);
   }
 
