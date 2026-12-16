@@ -69,7 +69,7 @@ export async function openLibrary(root, hooks) {
   grid.addEventListener('click', async (e) => {
     const card = e.target.closest('.card'); if (!card) return;
     const id = card.dataset.id;
-    if (e.target.closest('.card-open')) { hooks.open(id); return; }
+    if (e.target.closest('.card-open')) { hooks.open(id, 'last'); return; } // 回到上次用的備課或班級
     if (e.target.closest('.card-more')) {
       const m = await store.getMaterial(id); if (!m) return;
       const [classes, lessons] = await Promise.all([store.listClasses(), store.lessonsOfMaterial(id)]);

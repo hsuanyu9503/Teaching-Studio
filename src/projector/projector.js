@@ -63,7 +63,7 @@ export async function openProjector(root) {
     if (!tree?.on || !tree.page) {
       return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
     }
-    if (missing?.fileId === tree.page.fileId) {
+    if (missing && tree.page.type === 'pdf' && missing.fileId === tree.page.fileId) {
       msg(null);
       if (missing.status === 'auth') return note('要重新連線 Google 雲端硬碟才能顯示 PDF', { label: '重新連線', onClick: relogin });
       if (missing.status === 'loading') return note('正在從雲端硬碟下載 PDF…');
@@ -134,7 +134,7 @@ export async function openProjector(root) {
       j.promise.then((c) => {
         if (closed || job !== j) { freeCanvas(c); return; }
         if (bmp) freeCanvas(bmp.canvas);
-        bmp = { pageId: pg.id, rect: j.rect, canvas: c, key: j.key }; job = null; baseDirty = true;
+        bmp = { pageId: pg.id, rect: j.rect, canvas: c, key: j.key }; job = null; baseDirty = true; inkDirty = true; // 遮罩取紙面顏色要用新的點陣圖
       }).catch((e) => {
         if (job !== j) return;
         job = null;
@@ -183,7 +183,58 @@ export async function openProjector(root) {
     paintLayer(c, arr(pg.s));
     const l = tree.live;
     if (l?.p?.length) { const pts = []; for (let i = 0; i + 2 < l.p.length; i += 3) pts.push([l.p[i], l.p[i + 1], l.p[i + 2]]); paintLive(c, l, pts); }
+    drawMasks(c, pg);
     c.restore();
+  }
+  // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
+  const maskA = new Map(); // id -> 遮罩目前的不透明度（1 = 完全蓋住）
+  let maskT = 0;
+  const bgCache = new Map(); // `${maskId}|${bitmap key}` -> 顏色
+  /** PDF 頁：取遮罩邊緣的紙面顏色（最常見的顏色），有底色的學習單也不會露出白色方塊 */
+  function paperColor(pg, id, r) {
+    if (!bmp?.canvas || bmp.pageId !== pg.id) return '#fff';
+    const key = id + '|' + bmp.key + '|' + r.join(',');
+    if (bgCache.has(key)) return bgCache.get(key);
+    let col = '#fff';
+    try {
+      const br = bmp.rect, sc = bmp.canvas.width / (br[2] - br[0]);
+      const x0 = Math.max(br[0], r[0]), y0 = Math.max(br[1], r[1]), x1 = Math.min(br[2], r[2]), y1 = Math.min(br[3], r[3]);
+      if (x1 - x0 > 2 && y1 - y0 > 2) {
+        const N = 24, t = document.createElement('canvas'); t.width = t.height = N;
+        const tc = t.getContext('2d', { willReadFrequently: true });
+        tc.drawImage(bmp.canvas, (x0 - br[0]) * sc, (y0 - br[1]) * sc, (x1 - x0) * sc, (y1 - y0) * sc, 0, 0, N, N);
+        const d = tc.getImageData(0, 0, N, N).data, cnt = new Map();
+        for (let i = 0; i < N; i++) for (const [x, y] of [[i, 0], [i, N - 1], [0, i], [N - 1, i]]) {
+          const o = (y * N + x) * 4, q = ((d[o] >> 3) << 10) | ((d[o + 1] >> 3) << 5) | (d[o + 2] >> 3);
+          const e = cnt.get(q); if (e) e.n++; else cnt.set(q, { n: 1, o });
+        }
+        let best = null; for (const e of cnt.values()) if (!best || e.n > best.n) best = e;
+        if (best) col = `rgb(${d[best.o]},${d[best.o + 1]},${d[best.o + 2]})`;
+      }
+    } catch { /* 讀不到就用白色 */ }
+    if (bgCache.size > 200) bgCache.clear();
+    bgCache.set(key, col);
+    return col;
+  }
+  function drawMasks(c, pg) {
+    const now = performance.now(), dt = maskT ? Math.min(100, now - maskT) : 0;
+    maskT = now;
+    let moving = false;
+    for (const [id, k] of Object.entries(pg.k || {})) {
+      if (!k?.r || k.r.length !== 4) continue;
+      const target = k.o ? 0 : 1;
+      let a = maskA.has(id) ? maskA.get(id) : target; // 第一次看到：直接是目前狀態，不做動畫
+      if (a !== target) { a = target > a ? Math.min(1, a + dt / 200) : Math.max(0, a - dt / 450); moving = true; }
+      maskA.set(id, a);
+      if (a <= 0) continue;
+      const r = [Math.max(0, k.r[0]), Math.max(0, k.r[1]), Math.min(pg.w, k.r[2]), Math.min(pg.h, k.r[3])];
+      c.save(); c.globalAlpha = a;
+      c.beginPath(); c.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); c.clip();
+      c.fillStyle = pg.type === 'pdf' ? paperColor(pg, id, r) : '#fff'; c.fillRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+      paintRuling(c, pg); // 空白頁的格線、橫線照常延續
+      c.restore();
+    }
+    if (moving) inkDirty = true; else maskT = 0;
   }
   function frame() {
     if (closed) return;

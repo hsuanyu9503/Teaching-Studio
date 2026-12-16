@@ -27,13 +27,13 @@ export async function confirmDialog({ title, body = '', ok = '確定', cancel = 
 }
 
 /** @returns {Promise<string|null>} */
-export function promptDialog({ title, value = '', ok = '確定', placeholder = '' }) {
-  return open(`<h2>${esc(title)}</h2><form><input class="dlg-in" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}" enterkeyhint="done">
+export function promptDialog({ title, body = '', value = '', ok = '確定', placeholder = '', allowEmpty = false }) {
+  return open(`<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}<form><input class="dlg-in" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}" enterkeyhint="done">
     <div class="dlg-act"><button type="button" class="btn" data-x>取消</button><button class="btn btn-main">${esc(ok)}</button></div></form>`,
   (w, close) => {
     const inp = w.querySelector('input');
     w.querySelector('[data-x]').onclick = () => close(null);
-    w.querySelector('form').onsubmit = (e) => { e.preventDefault(); const s = inp.value.trim(); close(s || null); };
+    w.querySelector('form').onsubmit = (e) => { e.preventDefault(); const s = inp.value.trim(); close(s || (allowEmpty ? '' : null)); };
     inp.focus(); inp.select();
   });
 }
