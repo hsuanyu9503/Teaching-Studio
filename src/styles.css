@@ -252,11 +252,7 @@ body.pj-on #toast{display:none}
 .pj-g b{display:block;color:#1f4fd1;margin-bottom:.4em}
 
 /* 投影端：老師打開的連結 */
-#pj-act{position:absolute;z-index:4;left:50%;bottom:20px;transform:translateX(-50%);padding:10px 20px;border-radius:14px;background:rgba(31,79,209,.92);color:#fff;font-size:18px;font-weight:600;pointer-events:none;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 #pj-msg .pj-tip{font-size:15px;color:#c9d3d6;max-width:560px}
-#pj-act[hidden]{display:none}
-#pj-unmute{position:absolute;z-index:2;left:50%;bottom:28px;transform:translateX(-50%);height:56px;padding:0 26px;border-radius:16px;background:#1f4fd1;color:#fff;font-size:20px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.35)}
-#pj-unmute[hidden]{display:none}
 #pj-web{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:#000}
 #pj-web[hidden]{display:none}
 #pj-web iframe{flex:1;width:100%;border:0;background:#fff}
