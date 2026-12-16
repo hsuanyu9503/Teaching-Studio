@@ -69,19 +69,24 @@ async function gatherLocal() {
   const L = new Map();
   for (const f of files) L.set('f:' + f.id, { kind: 'f', id: f.id, rec: f });
   for (const c of classes) L.set('c:' + c.id, { kind: 'c', id: c.id, rec: c });
-  for (const m of materials) L.set('m:' + m.id, { kind: 'm', id: m.id, rec: m, ink: by.get(`${m.id}|${store.LAYER_TEMPLATE}`) });
-  for (const l of lessons) L.set('l:' + l.id, { kind: 'l', id: l.id, rec: l, ink: by.get(`${l.materialId}|${store.lessonLayer(l.id)}`) });
+  for (const m of materials) L.set('m:' + m.id, { kind: 'm', id: m.id, rec: m, ink: by.get(`${m.id}|${store.LAYER_TEMPLATE}`), priv: by.get(`${m.id}|${store.privLayer(null)}`), mask: by.get(`${m.id}|${store.MASK_LAYER}`) });
+  for (const l of lessons) L.set('l:' + l.id, { kind: 'l', id: l.id, rec: l, ink: by.get(`${l.materialId}|${store.lessonLayer(l.id)}`), priv: by.get(`${l.materialId}|${store.privLayer(l.id)}`) });
   return L;
 }
 /** 要放上雲端的內容（不含這台裝置自己的東西：封面、上次看到第幾頁） */
 function payload(d) {
   if (d.kind === 'c') return { kind: 'class', v: 1, rec: d.rec };
   const { cover, lastPageId, ...rec } = d.rec;
-  return { kind: d.kind === 'm' ? 'material' : 'lesson', v: 1, rec, ink: inkObj(d.ink) };
+  const out = { kind: d.kind === 'm' ? 'material' : 'lesson', v: 1, rec, ink: inkObj(d.ink) };
+  // 老師專用筆跡與遮罩：有內容才放（沒有用到的教材內容和以前一模一樣，不會重新上傳）
+  for (const f of EXTRA) { const o = inkObj(d[f]); if (Object.keys(o).length) out[f] = o; }
+  return out;
 }
+/** 除了 ink 之外，也要三方合併的圖層欄位 */
+const EXTRA = ['priv', 'mask'];
 function baseOf(p) {
   const ids = [];
-  for (const s of Object.values(p.ink || {})) for (const st of s) ids.push(st.id);
+  for (const f of ['ink', ...EXTRA]) for (const s of Object.values(p[f] || {})) for (const st of s) ids.push(st.id);
   return { ids, pids: (p.rec.pages || []).map((x) => x.id) };
 }
 
@@ -106,19 +111,24 @@ export function mergePayload(local, remote, entry) {
   if (local.kind === 'class') return { ...W, rec };
   rec.pages = mergeList(W.rec.pages || [], Lo.rec.pages || [], pbase);
   if (local.kind === 'material') rec.fileIds = [...new Set([...(W.rec.fileIds || []), ...(Lo.rec.fileIds || [])])];
-  const ink = {};
-  const pids = new Set([...Object.keys(local.ink), ...Object.keys(remote.ink)]);
-  for (const pid of pids) {
-    const li = new Map((local.ink[pid] || []).map((s) => [s.id, s]));
-    const ri = new Map((remote.ink[pid] || []).map((s) => [s.id, s]));
-    const m = new Map();
-    for (const [id, s] of (localWins ? ri : li)) m.set(id, s);
-    for (const [id, s] of (localWins ? li : ri)) m.set(id, s);
-    for (const id of [...m.keys()]) if (base.has(id) && (!li.has(id) || !ri.has(id))) m.delete(id);
-    const arr = [...m.values()].sort((a, b) => a.z - b.z);
-    if (arr.length) ink[pid] = arr;
-  }
-  return { kind: local.kind, v: 1, rec, ink: Object.fromEntries(Object.entries(ink).sort((a, b) => (a[0] < b[0] ? -1 : 1))) };
+  const mergeInk = (lo = {}, ro = {}) => {
+    const ink = {};
+    const pids = new Set([...Object.keys(lo), ...Object.keys(ro)]);
+    for (const pid of pids) {
+      const li = new Map((lo[pid] || []).map((s) => [s.id, s]));
+      const ri = new Map((ro[pid] || []).map((s) => [s.id, s]));
+      const m = new Map();
+      for (const [id, s] of (localWins ? ri : li)) m.set(id, s);
+      for (const [id, s] of (localWins ? li : ri)) m.set(id, s);
+      for (const id of [...m.keys()]) if (base.has(id) && (!li.has(id) || !ri.has(id))) m.delete(id);
+      const arr = [...m.values()].sort((a, b) => a.z - b.z);
+      if (arr.length) ink[pid] = arr;
+    }
+    return Object.fromEntries(Object.entries(ink).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  };
+  const out = { kind: local.kind, v: 1, rec, ink: mergeInk(local.ink, remote.ink) };
+  for (const f of EXTRA) { const o = mergeInk(local[f], remote[f]); if (Object.keys(o).length) out[f] = o; }
+  return out;
 }
 
 // ---------- 寫入本機 ----------
@@ -134,9 +144,12 @@ async function applyLocal(p, local) {
   if (p.kind === 'class') return db.put('classes', p.rec);
   if (p.kind === 'material') {
     await replaceInk(p.rec.id, store.LAYER_TEMPLATE, p.ink);
+    await replaceInk(p.rec.id, store.privLayer(null), p.priv || {});
+    await replaceInk(p.rec.id, store.MASK_LAYER, p.mask || {});
     return db.put('materials', { ...p.rec, cover: null, lastPageId: local?.rec.lastPageId });
   }
   await replaceInk(p.rec.materialId, store.lessonLayer(p.rec.id), p.ink);
+  await replaceInk(p.rec.materialId, store.privLayer(p.rec.id), p.priv || {});
   return db.put('lessons', { ...p.rec, lastPageId: local?.rec.lastPageId });
 }
 function deleteLocal(key) {

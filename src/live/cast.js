@@ -7,7 +7,8 @@
 //   on: true,                       投影中
 //   page: { id, type, fileId, index, w, h, bg, mid, lid,
 //           b: { <strokeId>: stroke },   範本筆跡（上課模式時唯讀墊在下面）
-//           s: { <strokeId>: stroke } }, 目前圖層的筆跡
+//           s: { <strokeId>: stroke },   目前圖層的筆跡（不含老師專用）
+//           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
 //   ts }
@@ -24,11 +25,13 @@ function pageMeta(pg, mid, lid) {
   return o;
 }
 const obj = (arr) => { const o = {}; for (const s of arr || []) o[s.id] = toData(s); return o; };
+const maskOut = (k, open) => ({ r: k.r.map((x) => Math.round(x)), c: k.c, l: k.l || '', o: !!open });
+const maskSig = (k, open) => `${k.r.join(',')}|${k.c}|${k.l || ''}|${open ? 1 : 0}`;
 
 export function createCaster() {
   const w = fb.createWriter();
   let pageId = null, dirty = true;
-  let sentS = new Map(), sentB = new Map();
+  let sentS = new Map(), sentB = new Map(), sentK = new Map();
   let liveOn = false, liveT = 0, liveLen = -1;
   let viewKey = '', viewT = 0;
   w.update({ on: true, ts: Date.now() });
@@ -48,6 +51,7 @@ export function createCaster() {
     markDirty() { dirty = true; },
     /**
      * @param {{page:any, mid:string, lid:string|null, strokes:any[], base:any[]|undefined,
+     *   masks:any[], isOpen:(id:string)=>boolean,
      *   drawing:{st:any, pts:number[][]}|null, view:number[]|null}} st
      */
     tick(st) {
@@ -55,7 +59,10 @@ export function createCaster() {
       const t = performance.now();
       if (st.page.id !== pageId) {
         pageId = st.page.id;
-        up.page = { ...pageMeta(st.page, st.mid, st.lid), b: obj(st.base), s: obj(st.strokes) };
+        const k = {};
+        sentK = new Map();
+        for (const m of st.masks || []) { const o = st.isOpen(m.id); k[m.id] = maskOut(m, o); sentK.set(m.id, maskSig(m, o)); }
+        up.page = { ...pageMeta(st.page, st.mid, st.lid), b: obj(st.base), s: obj(st.strokes), k };
         sentS = new Map((st.strokes || []).map((s) => [s.id, s]));
         sentB = new Map((st.base || []).map((s) => [s.id, s]));
         up.live = null; liveOn = false;
@@ -64,6 +71,14 @@ export function createCaster() {
         dirty = false;
         sentS = diff('page/s', st.strokes, sentS, up);
         sentB = diff('page/b', st.base, sentB, up);
+        const now = new Map();
+        for (const m of st.masks || []) {
+          const o = st.isOpen(m.id), sig = maskSig(m, o);
+          now.set(m.id, sig);
+          if (sentK.get(m.id) !== sig) up[`page/k/${m.id}`] = maskOut(m, o);
+        }
+        for (const id of sentK.keys()) if (!now.has(id)) up[`page/k/${id}`] = null;
+        sentK = now;
       }
       // 正在畫的筆畫：每 70ms 最多送一次
       const d = st.drawing;

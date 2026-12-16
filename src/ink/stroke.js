@@ -84,7 +84,7 @@ export function geom(st) {
 export function paint(ctx, st, liveMode) {
   geom(st);
   if (st.t === 'hl') {
-    ctx.save(); ctx.globalAlpha = .5; if (!liveMode) ctx.globalCompositeOperation = 'multiply';
+    ctx.save(); ctx.globalAlpha *= .5; if (!liveMode) ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = st.c; ctx.lineWidth = st.s; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(st.path); ctx.restore();
   } else if (st.fill) { ctx.fillStyle = st.c; ctx.fill(st.path); }
   else { ctx.strokeStyle = st.c; ctx.lineWidth = st.s; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(st.path); }
