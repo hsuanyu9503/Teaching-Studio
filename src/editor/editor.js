@@ -50,12 +50,15 @@ const TEMPLATE = `
 <aside id="side" hidden aria-label="頁面">
   <div id="thumbs" role="list"></div>
   <div id="side-act">
-    <button id="p-add" title="在這頁後面插入空白頁" aria-label="插入空白頁">${ICONS.addPage}</button>
-    <label id="p-img" class="sa-btn" title="用圖片新增頁面（可一次選多張）" aria-label="用圖片新增頁面">${ICONS.image}<input type="file" accept="image/*" multiple hidden></label>
-    <label id="p-pdf" class="sa-btn" title="從 PDF 選頁面加進來" aria-label="從 PDF 新增頁面">${ICONS.pdf}<input type="file" accept="application/pdf,.pdf" hidden></label>
+    <button id="p-add" title="新增頁面：空白頁、圖片或 PDF" aria-label="新增頁面" aria-haspopup="menu" aria-expanded="false">${ICONS.addPage}</button>
     <button id="p-del" title="刪除這頁" aria-label="刪除頁面">${ICONS.trash}</button>
   </div>
 </aside>
+<div id="add-pop" hidden role="menu" aria-label="新增頁面">
+  <button id="p-blank" role="menuitem">${ICONS.addPage}<span>空白頁</span></button>
+  <label id="p-img" role="menuitem">${ICONS.image}<span>圖片<small>可一次選多張</small></span><input type="file" accept="image/*" multiple hidden></label>
+  <label id="p-pdf" role="menuitem">${ICONS.pdf}<span>PDF<small>選要加入的頁面</small></span><input type="file" accept="application/pdf,.pdf" hidden></label>
+</div>
 <div id="nav">
   <button id="pg-prev" aria-label="上一頁">${ICONS.prev}</button>
   <span id="pg-num" aria-live="polite"></span>
@@ -1218,7 +1221,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     $('pg-next').disabled = pageIdx >= pages.length - 1;
     $('b-side').classList.toggle('on', !side.hidden);
     $('p-del').disabled = lesson ? !isLessonPage(page) : m.pages.length <= 1;
-    $('p-add').title = lesson ? '插入只屬於本班的空白頁' : '在這頁後面插入空白頁';
+    $('p-add').title = lesson ? '新增只屬於本班的頁面：空白頁、圖片或 PDF' : '在這頁後面新增頁面：空白頁、圖片或 PDF';
     if ($('panel').classList.contains('open')) {
       const kb = (JSON.stringify(strokes.map(toData)).length / 1024).toFixed(1);
       const who = (lesson ? '本班' : '') + (act === 'priv' ? '老師專用 ' : lesson ? ' ' : '');
@@ -1424,7 +1427,22 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     } else m.pages.splice(m.pages.indexOf(page) + 1, 0, ...list);
     afterPagesChanged();
   }
+  // ---- 新增頁面選單（＋）：空白頁、圖片、PDF ----
+  const addPop = $('add-pop');
+  function closeAdd() { addPop.hidden = true; $('p-add').setAttribute('aria-expanded', 'false'); }
   $('p-add').onclick = () => {
+    if (!addPop.hidden) { closeAdd(); return; }
+    $('p-blank').querySelector('span').textContent = lesson ? '空白頁（本班）' : '空白頁';
+    addPop.hidden = false; $('p-add').setAttribute('aria-expanded', 'true');
+    const r = $('p-add').getBoundingClientRect();
+    addPop.style.left = Math.max(8, r.left - 4) + 'px';
+    addPop.style.bottom = (innerHeight - r.top + 8) + 'px';
+  };
+  on(document, 'pointerdown', (e) => { if (!addPop.hidden && !e.target.closest('#add-pop,#p-add')) closeAdd(); }, { capture: true });
+  // 圖片、PDF 是 <label>：點下去直接打開選檔（iPad 要在點擊當下開），選單稍後收起
+  for (const id of ['p-img', 'p-pdf']) on($(id), 'click', () => setTimeout(closeAdd, 400));
+  $('p-blank').onclick = () => {
+    closeAdd();
     insertPages([store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid')]);
     flip(1);
   };
@@ -1436,7 +1454,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     let added = false;
     for (const p of list) if (!ids.has(p.fileId)) { ids.add(p.fileId); added = true; }
     if (added) { m.fileIds = [...ids]; materialDirty = true; }
+    // 新教材只有一頁、還沒寫過的空白頁：加進來的頁直接取代它（不會多一張空白頁）
+    const only = !lesson && m.pages.length === 1 && page.type === 'blank' && page === m.pages[0] && isEmptyPage(page.id) ? page : null;
     insertPages(list);
+    if (only) dropPage(only);
     if (lesson && added) flush();
     cloud.schedule(1500); // 投影端要從雲端硬碟讀新的檔案
     setPage(pages.indexOf(list[0]));
@@ -1465,6 +1486,22 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       insertFilePages(list);
     } catch (e) { console.error(e); toast(e?.message || String(e), 6000); }
   };
+  function isEmptyPage(pid) {
+    for (const mp of layerMaps.values()) if (mp?.get(pid)?.length) return false;
+    return !stacks.get(pid)?.u.length;
+  }
+  /** 拿掉一頁（不詢問）：頁面、各圖層、快取一起清掉 */
+  function dropPage(gone) {
+    m.pages.splice(m.pages.indexOf(gone), 1);
+    for (const mp of layerMaps.values()) mp?.delete(gone.id);
+    stacks.delete(gone.id);
+    for (const k of [...dirty]) if (k.endsWith('\n' + gone.id)) dirty.delete(k);
+    const b = bases.get(gone.id); if (b) { cancelRender(b.job); freeCanvas(b.canvas); bases.delete(gone.id); }
+    coverDirty = true;
+    saving = saving.then(() => store.deletePageData(m, gone.id)).catch(console.error);
+    pages = store.mergePages(m, lesson);
+    sidebar.render();
+  }
   $('p-del').onclick = async () => {
     const own = isLessonPage(page);
     if (lesson && !own) { toast('範本的頁面請在備課模式刪除；上課時只能刪除本班加的頁'); return; }

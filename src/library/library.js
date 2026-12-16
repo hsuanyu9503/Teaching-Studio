@@ -1,4 +1,4 @@
-// 教材庫：列出備課檔、匯入 PDF、新增空白筆記、重新命名、刪除。
+// 教材庫：列出備課檔、新增教材（PDF 與圖片在書寫畫面的側欄加入）、重新命名、刪除。桌機可把 PDF 拖進來。
 import { editRoster } from '../tools/tools.js';
 import * as store from '../lib/store.js';
 import { makeCover } from '../editor/pagepaint.js';
@@ -27,9 +27,7 @@ export async function openLibrary(root, hooks) {
       <input id="l-restore" type="file" accept=".zip,application/zip" hidden>
       <button class="btn" id="l-theme" aria-label="外觀：淺色、深色或系統" title="外觀">${ICONS.theme}</button>
       <button class="btn" id="l-classes">${ICONS.users}<span>班級</span></button>
-      <button class="btn" id="l-blank">${ICONS.plus}<span>空白筆記</span></button>
-      <button class="btn btn-main" id="l-import">${ICONS.file}<span>匯入 PDF</span></button>
-      <input id="l-file" type="file" accept="application/pdf,.pdf" multiple hidden>
+      <button class="btn btn-main" id="l-blank">${ICONS.plus}<span>新增</span></button>
     </div>
   </header>
   <main id="l-grid" class="lib-grid" aria-live="polite"></main>
@@ -43,7 +41,7 @@ export async function openLibrary(root, hooks) {
     if (closed) return;
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
     if (!list.length) {
-      grid.innerHTML = `<div class="lib-empty"><h2>還沒有教材</h2><p>按右上角「匯入 PDF」把講義或課本放進來，每一頁都可以直接書寫；原本的 PDF 不會被修改。</p></div>`;
+      grid.innerHTML = `<div class="lib-empty"><h2>還沒有教材</h2><p>按右上角「新增」建立一份教材，再用左側頁面欄下方的「＋」加入 PDF 講義、圖片或空白頁。每一頁都可以直接書寫；原本的 PDF 不會被修改。</p></div>`;
       return;
     }
     grid.innerHTML = list.map((m) => {
@@ -247,9 +245,9 @@ export async function openLibrary(root, hooks) {
   };
 
   root.querySelector('#l-blank').onclick = async () => {
-    const t = await promptDialog({ title: '新增空白筆記', value: '空白筆記', ok: '建立' });
-    if (!t) return;
-    const m = await store.createBlank(t);
+    const t = await promptDialog({ title: '新增教材', body: '建立後，用左側頁面欄下方的「＋」加入 PDF、圖片或空白頁。', value: '', placeholder: '例如：第 3 課 分數', ok: '建立', allowEmpty: true });
+    if (t == null) return;
+    const m = await store.createBlank(t || '未命名教材');
     hooks.open(m.id);
   };
 
@@ -272,9 +270,6 @@ export async function openLibrary(root, hooks) {
     if (pdfs.length === 1 && last) hooks.open(last.id);
     else { toast(`已匯入 ${pdfs.length} 份 PDF`); render(); }
   }
-  const input = root.querySelector('#l-file');
-  root.querySelector('#l-import').onclick = () => input.click();
-  input.onchange = () => { const fs = input.files; if (fs?.length) importFiles(fs); input.value = ''; };
   // 桌機可直接拖放
   root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('drop'); });
   root.addEventListener('dragleave', (e) => { if (e.target === root) root.classList.remove('drop'); });

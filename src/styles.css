@@ -7,7 +7,7 @@ body{background:var(--bg);color:var(--ink);font:15px/1.4 Iansui,"PingFang TC","N
 #app{position:fixed;inset:0}
 button{font:inherit;color:inherit;background:none;border:0;border-radius:11px;min-width:44px;height:44px;display:grid;place-items:center;cursor:pointer;padding:0 6px;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-button svg,.sa-btn svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button svg,#add-pop svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 button.on{background:var(--on);color:var(--onink)}
 button:disabled{opacity:.3;cursor:default}
 [hidden]{display:none!important}
@@ -69,9 +69,15 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .th-n em{font-style:normal;font-size:11px;margin-left:4px;padding:1px 5px;border-radius:6px;background:#1b8a3a;color:#fff}
 .th.own .th-img{outline:2px dashed #1b8a3a;outline-offset:2px}
 #side-act{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding:4px}
-#side-act button,#side-act .sa-btn{min-width:36px;padding:0 4px}
-#side-act .sa-btn{display:grid;place-items:center;height:44px;border-radius:11px;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#side-act .sa-btn:active{background:var(--line)}
+#side-act button{min-width:44px;padding:0 4px}
+#p-add[aria-expanded=true]{background:var(--line)}
+#add-pop{position:fixed;z-index:9;display:flex;flex-direction:column;gap:2px;padding:6px;min-width:190px;background:var(--bar);border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.22),0 0 0 1px var(--line)}
+#add-pop[hidden]{display:none}
+#add-pop button,#add-pop label{display:flex;align-items:center;justify-content:flex-start;gap:12px;height:auto;min-height:48px;padding:4px 12px;border-radius:10px;font-size:15px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#add-pop label:active,#add-pop button:active{background:var(--line)}
+#add-pop svg{width:24px;height:24px;flex:none}
+#add-pop span{display:flex;flex-direction:column;line-height:1.25}
+#add-pop small{font-size:12px;color:var(--mute)}
 #p-del{color:var(--danger)}
 
 /* ---------- 共用按鈕、對話框、提示 ---------- */

@@ -24,7 +24,7 @@ src/editor/sidebar.js      頁面縮圖側欄：跳頁、手指滑動捲動、�
 src/editor/notes.js        每頁備註（文字／網址兩頁）；網址點一下打開（投影中在投影端打開）
 src/editor/addpages.js     用圖片或 PDF 新增頁面（圖片轉成一頁 PDF；PDF 勾選頁面）
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
-src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除、匯出 PDF、備份／還原
+src/library/library.js     教材庫：新增教材、重新命名、刪除、匯出 PDF、備份／還原（桌機可把 PDF 拖進來建立教材）
 src/export/pdfexport.js    匯出 PDF（pdf-lib，動態載入）
 src/export/backup.js       完整備份檔的產生與還原
 src/export/zip.js          不壓縮的 zip 寫入／讀取（備份檔格式）
@@ -228,7 +228,11 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 
 ## 用圖片或 PDF 新增頁面（`src/editor/addpages.js`）
 
-- 側欄下方：＋（空白頁，和以前一樣）、圖片、PDF、刪除。
+- 教材庫只有「新增」（建立一份只有一張空白頁的教材），PDF、圖片都從書寫畫面加入。
+- 側欄下方只有「＋」和「刪除」。「＋」打開小選單：空白頁、圖片、PDF。圖片和 PDF 是包著 `<input type=file>` 的 `<label>`，
+  點下去當下就打開選檔（iPad 要在使用者點擊的當下才能開），選單稍後自己收起；點選單外面也會收起。
+- 教材只有一頁、而且是沒寫過任何東西（各圖層都空、沒有復原紀錄）的空白頁時，加進來的圖片／PDF 頁直接取代它，
+  所以「新增 → 加 PDF」的結果和以前的「匯入 PDF」一樣，不會多一張空白頁。
 - 圖片：可一次選多張，依序插在目前頁後面。每張縮到長邊 2400 像素、轉成 JPEG，用 pdf-lib 包成一頁的 PDF（長邊 = A4 長邊）存進 `files`。
   之後就是一般的 PDF 頁：同步（`f-<id>.pdf`）、投影端從雲端硬碟讀、匯出、備份都不用另外處理。
 - PDF：開一個縮圖對話框（看得到的才算繪），預設全選，可以全選／全不選／點選，選好的頁依原順序插在目前頁後面。

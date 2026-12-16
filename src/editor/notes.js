@@ -103,6 +103,7 @@ export function createNotes(o) {
   }
   function saveName(form) {
     const id = form.dataset.id, l = form.querySelector('.nt-name').value.trim();
+    if (editing !== id) return; // 已經存過（按 Enter 之後輸入框被移除時的 blur）
     editing = null;
     const ls = linksOf(noteOf()).map((k) => (k.id === id ? { ...k, l: l || guessLabel(k.u) } : k));
     put(o.page().id, { k: ls });
@@ -115,7 +116,7 @@ export function createNotes(o) {
   panel.addEventListener('focusout', (e) => {
     if (e.target.classList?.contains('nt-text')) flushText();
     // 改名稱時點到別的地方：直接存（點「完成」由 submit 處理）
-    if (e.target.classList?.contains('nt-name') && !e.relatedTarget?.classList?.contains('nt-ok')) { const f = e.target.form; if (f?.isConnected) saveName(f); }
+    if (editing && e.target.classList?.contains('nt-name') && !e.relatedTarget?.classList?.contains('nt-ok')) { const f = e.target.form; if (f?.isConnected) saveName(f); }
   });
   panel.addEventListener('submit', (e) => {
     e.preventDefault();
