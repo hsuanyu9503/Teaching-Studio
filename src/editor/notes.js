@@ -109,7 +109,8 @@ export function embedUrl(u) {
     let yt = null;
     if (h === 'youtu.be') yt = x.pathname.slice(1).split('/')[0];
     else if (/(^|\.)youtube\.com$/.test(h)) yt = x.searchParams.get('v') || (x.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)/) || [])[1];
-    if (yt) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt)}?autoplay=1&rel=0${t ? `&start=${t}` : ''}`;
+    // enablejsapi：投影端要知道影片有沒有開始播放（被瀏覽器擋住有聲自動播放時，改成靜音播放）
+    if (yt) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt)}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${t ? `&start=${t}` : ''}`;
     if (h === 'docs.google.com') {
       const m = x.pathname.match(/^\/(document|spreadsheets|presentation|forms)\/d\/([\w-]+)/);
       if (m) return m[1] === 'presentation' ? `https://docs.google.com/presentation/d/${m[2]}/embed?start=false&loop=false` : m[1] === 'forms' ? `https://docs.google.com/forms/d/${m[2]}/viewform?embedded=true` : `https://docs.google.com/${m[1]}/d/${m[2]}/preview`;

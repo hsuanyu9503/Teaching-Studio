@@ -212,6 +212,9 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 投影端用 iframe 內嵌：YouTube 轉成 `youtube-nocookie.com/embed`（自動播放、保留 `t=` 起始時間），
   Google 文件／試算表轉 `/preview`、簡報轉 `/embed`、雲端硬碟檔案轉 `/preview`、Vimeo 轉 player。
   其他網站直接內嵌；不允許被內嵌的網站，投影端上方有「點這裡在新分頁開啟」可在教室電腦上點。
+- 自動播放：YouTube 內嵌帶 `autoplay=1&enablejsapi=1`。Chrome 要投影頁被點過一次（例如按「全螢幕」）才允許有聲音的自動播放，
+  所以投影頁還沒被點過時，下方顯示「點一下這個畫面…」。若 3.5 秒後播放器還沒回報「播放中」（被瀏覽器擋住），
+  就用 postMessage 改成靜音播放，並顯示「影片目前靜音，點一下開啟聲音」。
 
 ## 課堂工具（`src/tools/tools.js`）
 

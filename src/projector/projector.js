@@ -19,7 +19,8 @@ export async function openProjector(root) {
     <div id="pj-note" hidden></div>
     <div id="pj-timer" hidden></div>
     <div id="pj-show" hidden></div>
-    <div id="pj-web" hidden><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <div id="pj-act" hidden>點一下這個畫面，之後打開的影片才能自動播放（有聲音）</div>
+    <div id="pj-web" hidden><button id="pj-unmute" hidden>🔇 影片目前靜音，點一下開啟聲音</button><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -108,16 +109,50 @@ export async function openProjector(root) {
     const l = (tree?.on && tree.link) || null;
     const we = $('pj-web'), fr = we.querySelector('iframe');
     if (!l || !/^https?:/i.test(l.u || '')) {
-      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; } // 換成空白才會停止影片聲音
+      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); } // 換成空白才會停止影片聲音
       return;
     }
     if (l.id === linkId) return;
     linkId = l.id;
     we.querySelector('span').textContent = l.l || l.u;
     we.querySelector('a').href = l.u;
+    ytReset();
     fr.src = embedUrl(l.u);
     we.hidden = false;
+    if (/youtube-nocookie\.com\/embed\//.test(fr.src)) ytWatch(fr);
   }
+  // YouTube 自動播放：Chrome 要這個頁面被點過一次，才允許「有聲音」的自動播放。
+  // 開影片後幾秒還沒開始播：改成靜音播放（一定可以），畫面上出現「點一下開啟聲音」。
+  let ytState = -1, ytT = 0, ytPing = 0;
+  function ytReset() { clearTimeout(ytT); clearInterval(ytPing); ytState = -1; $('pj-unmute').hidden = true; }
+  const ytSend = (fr, func, args = []) => fr.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  function ytWatch(fr) {
+    // 請播放器回報狀態（載入前送的會被忽略，所以重複送幾次）
+    let n = 0;
+    ytPing = setInterval(() => { fr.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'pj' }), '*'); if (++n > 20) clearInterval(ytPing); }, 250);
+    ytT = setTimeout(() => {
+      if (ytState === 1 || ytState === 3) return; // 播放中／緩衝中
+      ytSend(fr, 'mute'); ytSend(fr, 'playVideo');
+      $('pj-unmute').hidden = false;
+    }, 3500);
+  }
+  function onYtMsg(e) {
+    if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+    let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    const st = d?.event === 'onStateChange' ? d.info : d?.info?.playerState;
+    if (typeof st === 'number') ytState = st;
+  }
+  addEventListener('message', onYtMsg);
+  $('pj-unmute').onclick = () => {
+    const fr = $('pj-web').querySelector('iframe');
+    ytSend(fr, 'unMute'); ytSend(fr, 'playVideo');
+    $('pj-unmute').hidden = true;
+  };
+  // 還沒被點過的投影頁：提示點一下（點了之後影片才能有聲自動播放）
+  const activated = () => (navigator.userActivation ? navigator.userActivation.hasBeenActive : true);
+  function actHint() { $('pj-act').hidden = activated(); }
+  const onAct = () => setTimeout(actHint, 0);
+  addEventListener('pointerdown', onAct, true); addEventListener('keydown', onAct, true);
 
   // ---------- 課堂工具：計時器、抽籤、分組 ----------
   let timerBase = null, timerKey = '', timerT = 0, showId = null, spinT = 0;
@@ -326,6 +361,7 @@ export async function openProjector(root) {
   let idleT = 0;
   const wake2 = () => { root.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => root.classList.add('idle'), 2500); };
   root.addEventListener('pointermove', wake2);
+  actHint();
   wake2();
   addEventListener('resize', resize);
 
@@ -341,6 +377,7 @@ export async function openProjector(root) {
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
     removeEventListener('resize', resize);
+    removeEventListener('message', onYtMsg); removeEventListener('pointerdown', onAct, true); removeEventListener('keydown', onAct, true); ytReset();
     document.removeEventListener('visibilitychange', onVis);
     wake?.release?.().catch?.(() => {});
     document.title = 'Teaching Studio';

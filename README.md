@@ -17,7 +17,7 @@
 - Google 雲端硬碟同步（隱藏的應用程式資料夾），多台裝置自動合併；設定見 [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md)
 - 投影端：教室電腦打開 `#projector`，即時顯示 iPad 目前的頁面與筆跡（Firebase）；設定見 [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)
 - 老師專用筆跡（眼睛按鈕）：只有 iPad 看得到，投影與匯出都不會出現；平常顯示為淡色＋紫色光暈
-- 每頁備註：寫給自己的提醒，只有 iPad 看得到；備註裡的網址點一下就打開，投影中直接在投影端播放（YouTube、Google 簡報等），關閉後回到白板
+- 每頁備註：寫給自己的提醒，只有 iPad 看得到；備註裡的網址點一下就打開，投影中直接在投影端打開（YouTube 自動播放、Google 簡報等），關閉後回到白板
 - 遮罩：備課時蓋住答案，上課時手指點一下掀開；每班各自記住掀開狀態，投影端看起來就是空白紙面，掀開時答案淡入
 - 課堂工具：倒數計時（轉盤設定時間）、抽籤（輪流抽或每次隨機，排除缺席）、分組，結果同步顯示在投影端；每班一份學生名單
 - 介面字體：[芫荽](https://github.com/ButTaiwan/iansui)（SIL Open Font License 1.1），離線也能顯示
