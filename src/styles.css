@@ -1,4 +1,6 @@
 :root{color-scheme:light dark;--bg:light-dark(#dcdad5,#26272a);--bar:light-dark(#ffffff,#1c1d20);--ink:light-dark(#06222e,#e8eef0);--mute:light-dark(#6b7b82,#97a3a8);--line:light-dark(#e3e6e8,#34363a);--acc:#ff2e7e;--on:light-dark(#06222e,#e8eef0);--onink:light-dark(#fff,#06222e);--danger:#d62828}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
 body{background:var(--bg);color:var(--ink);font:15px/1.4 Iansui,"PingFang TC","Noto Sans TC",-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
@@ -219,7 +221,7 @@ body.pj-on #toast{display:none}
 .tl-cls{font-weight:700;text-align:center}
 .tl-sel{font:inherit;font-size:16px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
 .tl-links{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:center}
-.tl-links button{color:#1f4fd1;font-size:15px;height:34px;padding:0 4px}
+.tl-links button{color:light-dark(#1f4fd1,#8ab4ff);font-size:15px;height:34px;padding:0 4px}
 .tl-absent{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;max-height:300px;overflow:auto}
 .tl-absent button{height:38px;border-radius:9px;background:var(--line);font-size:14px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl-absent button.on{background:#d62828;color:#fff;text-decoration:line-through}
@@ -242,7 +244,8 @@ body.pj-on #toast{display:none}
 .pj-g b{display:block;color:#1f4fd1;margin-bottom:.4em}
 
 /* 投影端：老師打開的連結 */
-#pj-act{position:absolute;z-index:4;left:50%;bottom:16px;transform:translateX(-50%);padding:8px 16px;border-radius:12px;background:rgba(20,24,26,.86);color:#e8eef0;font-size:15px;pointer-events:none;white-space:nowrap}
+#pj-act{position:absolute;z-index:4;left:50%;bottom:20px;transform:translateX(-50%);padding:10px 20px;border-radius:14px;background:rgba(31,79,209,.92);color:#fff;font-size:18px;font-weight:600;pointer-events:none;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+#pj-msg .pj-tip{font-size:15px;color:#c9d3d6;max-width:560px}
 #pj-act[hidden]{display:none}
 #pj-unmute{position:absolute;z-index:2;left:50%;bottom:28px;transform:translateX(-50%);height:56px;padding:0 26px;border-radius:16px;background:#1f4fd1;color:#fff;font-size:20px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 #pj-unmute[hidden]{display:none}
@@ -267,10 +270,10 @@ body.pj-on #toast{display:none}
 .nt-text{width:100%;box-sizing:border-box;font:inherit;font-size:16px;line-height:1.5;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical;min-height:96px;-webkit-user-select:text;user-select:text}
 .nt-urls:empty{display:none}
 .nt-urls{display:flex;flex-direction:column;gap:4px}
-.nt-url{display:grid;grid-template-columns:1fr auto 20px;align-items:center;gap:8px;min-height:44px;padding:4px 10px;border-radius:10px;background:#eef2fb;color:#1f4fd1;text-decoration:none;font-size:14px}
-.nt-url:active{background:#dfe6f7}
+.nt-url{display:grid;grid-template-columns:1fr auto 20px;align-items:center;gap:8px;min-height:44px;padding:4px 10px;border-radius:10px;background:light-dark(#eef2fb,#24304a);color:light-dark(#1f4fd1,#8ab4ff);text-decoration:none;font-size:14px}
+.nt-url:active{background:light-dark(#dfe6f7,#2d3c5c)}
 .nt-url span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nt-url small{font-size:12px;color:#5b6b8c;white-space:nowrap}
+.nt-url small{font-size:12px;color:light-dark(#5b6b8c,#9fb0d0);white-space:nowrap}
 .notes svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .nt-url svg{width:18px;height:18px}
 #link-live{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 64px);display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:14px;background:#1f4fd1;color:#fff;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.2);max-width:calc(100vw - 24px)}

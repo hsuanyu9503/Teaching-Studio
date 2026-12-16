@@ -13,6 +13,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 export async function openProjector(root) {
   root.className = 'projector';
+  try { localStorage.setItem('ts-device', 'projector'); } catch { /* ignore */ } // 安裝成應用程式後，從桌面圖示打開直接進投影畫面
   root.innerHTML = `
     <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
     <div id="pj-msg" hidden></div>
@@ -67,7 +68,7 @@ export async function openProjector(root) {
     note(null);
     if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount });
     if (!tree?.on || !tree.page) {
-      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
+      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。開始投影後，在這台電腦點一下畫面就會全螢幕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${standalone() ? '' : '<p class="pj-tip">建議：把這個網頁安裝成應用程式（Chrome 網址列右側的「安裝」圖示）。<br>安裝後影片會自動有聲音播放，之後從桌面圖示打開就是投影畫面。</p>'}${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
     }
     if (missing && tree.page.type === 'pdf' && missing.fileId === tree.page.fileId) {
       msg(null);
@@ -99,7 +100,7 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); }, dot);
     showMessage();
   }
 
@@ -148,9 +149,31 @@ export async function openProjector(root) {
     ytSend(fr, 'unMute'); ytSend(fr, 'playVideo');
     $('pj-unmute').hidden = true;
   };
-  // 還沒被點過的投影頁：提示點一下（點了之後影片才能有聲自動播放）
-  const activated = () => (navigator.userActivation ? navigator.userActivation.hasBeenActive : true);
-  function actHint() { $('pj-act').hidden = activated(); }
+  // 全螢幕與有聲自動播放：瀏覽器規定都要在這台電腦點一下才行（網頁不能自己全螢幕）。
+  // 開始投影時先試著自動全螢幕（學校用管理政策允許時會成功）；不行就提示點一下畫面，點一下同時解決兩件事。
+  // 老師停止投影時自動結束全螢幕。
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  const activated = () => standalone() || (navigator.userActivation ? navigator.userActivation.hasBeenActive : true);
+  const isLive = () => !!(tree?.on && tree.page);
+  const goFull = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); };
+  let wasLive = false;
+  function fullState() {
+    const live = isLive();
+    document.body.dataset.pjLive = live ? '1' : ''; // 投影中不要自動更新重新載入（會失去全螢幕）
+    if (live && !wasLive) goFull();
+    if (!live && wasLive && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    wasLive = live;
+    actHint();
+  }
+  function actHint() {
+    const el = $('pj-act'), live = isLive();
+    const needFull = live && document.fullscreenEnabled && !document.fullscreenElement;
+    const needAct = live && !activated();
+    el.hidden = !(needFull || needAct);
+    el.textContent = needFull ? '在這台電腦點一下畫面：全螢幕投影（影片也會自動有聲音）' : '點一下這個畫面，之後打開的影片才能自動播放（有聲音）';
+  }
+  root.addEventListener('click', (e) => { if (isLive() && !e.target.closest('button,a')) goFull(); });
+  document.addEventListener('fullscreenchange', actHint);
   const onAct = () => setTimeout(actHint, 0);
   addEventListener('pointerdown', onAct, true); addEventListener('keydown', onAct, true);
 
@@ -357,7 +380,6 @@ export async function openProjector(root) {
   document.addEventListener('visibilitychange', onVis);
   const full = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); };
   $('pj-full').onclick = full;
-  root.addEventListener('dblclick', full);
   let idleT = 0;
   const wake2 = () => { root.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => root.classList.add('idle'), 2500); };
   root.addEventListener('pointermove', wake2);
@@ -377,6 +399,7 @@ export async function openProjector(root) {
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
     removeEventListener('resize', resize);
+    document.removeEventListener('fullscreenchange', actHint); delete document.body.dataset.pjLive;
     removeEventListener('message', onYtMsg); removeEventListener('pointerdown', onAct, true); removeEventListener('keydown', onAct, true); ytReset();
     document.removeEventListener('visibilitychange', onVis);
     wake?.release?.().catch?.(() => {});

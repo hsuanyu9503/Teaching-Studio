@@ -15,6 +15,7 @@ import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
 import * as tools from '../tools/tools.js';
 import { createNotes } from './notes.js';
+import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const PREF_KEY = 'ts-prefs-v1';
 
@@ -78,6 +79,7 @@ const TEMPLATE = `
   <div class="row"><label for="o-pencil">只用 Apple Pencil 書寫<small>開啟時手指只負責拖動、縮放與翻頁，手掌碰到螢幕也不會畫出線</small></label><input type="checkbox" id="o-pencil"></div>
   <div class="row"><label for="o-ring">筆尖停住叫出工具轉盤<small>Pencil 點在畫面上不動約半秒，筆尖旁會出現工具轉盤；往要的工具滑過去放開，或放開後再點選</small></label><input type="checkbox" id="o-ring"></div>
   <div class="row"><span>轉盤出現在筆尖的<small>右手寫字放左邊，才不會被手擋住</small></span><div class="seg" id="o-hand"><button data-v="right">左側</button><button data-v="left">右側</button></div></div>
+  <div class="row"><span>外觀<small>紙面一律是白色，深色只改變周圍的介面</small></span><div class="seg" id="o-theme">${THEME_OPTS.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('')}</div></div>
   <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
   <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
   <div class="row"><span>匯出<small id="o-export-hint">整份教材含筆跡匯出成 PDF，可存到「檔案」或傳給學生</small></span><button id="o-export">匯出 PDF</button></div>
@@ -1035,6 +1037,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       $('o-pencil').checked = prefs.pencilOnly;
       $('o-ring').checked = prefs.ring;
       root.querySelectorAll('#o-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === prefs.hand));
+      root.querySelectorAll('#o-theme button').forEach((b) => b.classList.toggle('on', b.dataset.v === getTheme()));
     }
   }
   on(vary, 'click', (e) => {
@@ -1064,6 +1067,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   $('more').onclick = () => { panel.classList.toggle('open'); ui(); };
   $('o-pencil').onchange = (e) => { prefs.pencilOnly = e.target.checked; savePrefs(prefs); };
   $('o-ring').onchange = (e) => { prefs.ring = e.target.checked; savePrefs(prefs); };
+  $('o-theme').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; setTheme(b.dataset.v); sceneDirty = true; ui(); };
   $('o-hand').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; prefs.hand = b.dataset.v; savePrefs(prefs); ui(); };
   $('o-bg').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || page.type !== 'blank') return;

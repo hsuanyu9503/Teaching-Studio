@@ -36,7 +36,7 @@ src/live/cast.js           老師端：把目前頁面的差異送到投影端
 src/live/config.js         Firebase 設定（設定見 docs/FIREBASE_SETUP.md）
 src/projector/projector.js 投影端畫面（#projector）
 src/tools/tools.js         課堂工具：倒數計時、抽籤、分組、學生名單
-src/ui/                    對話框、提示、圖示
+src/ui/                    對話框、提示、圖示、外觀（theme.js：淺色／深色／系統）
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
 
@@ -203,6 +203,11 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 投影端：PDF 從本機（IndexedDB）讀，沒有就從雲端硬碟下載那一個 `f-<id>.pdf`（不同步整個教材庫）。
   老師放大時投影端跟著顯示同一範圍，PDF 重新算繪成清晰的點陣圖。全螢幕、游標自動隱藏、Wake Lock 防止休眠。
 - 老師專用筆跡完全不送（切到老師專用時，正在畫的筆畫也不送）。
+- 全螢幕：瀏覽器規定網頁要在那台電腦被點一下才能進入全螢幕（除非學校用管理政策 `AutomaticFullscreenAllowedForUrls` 允許）。
+  投影端在老師開始投影時先試著自動全螢幕；不行就在畫面下方提示「在這台電腦點一下畫面」，點畫面任何地方就全螢幕。
+  老師停止投影時自動結束全螢幕。投影中不會因為新版本而自動重新載入（等停止投影後才更新）。
+- 投影電腦建議把網頁安裝成應用程式（Chrome 網址列的安裝圖示）：影片可以有聲音自動播放，
+  之後從桌面圖示打開會直接進投影畫面（這台裝置打開過 `#projector` 就會記住，`localStorage['ts-device']`）。
 
 ## 備註與網址（`src/editor/notes.js`）
 
@@ -268,6 +273,11 @@ files/<id>.pdf  PDF 原檔
 - 手勢：Pencil 書寫；單指在整頁大小時左右滑動翻頁（相鄰頁跟著滑入）、放大時拖動；雙指縮放；兩指點一下復原、三指點一下重做。
 - 工具轉盤（C 形弧，仿 Apple Pencil 工具盤；上端是顏色與粗細，選到時在外圈展開第二層弧；預設在筆尖左側、可在設定改右側，靠邊自動翻面）：網頁收不到 Apple Pencil Pro 的按壓（squeeze）訊號，改為「筆尖點下後不動約 0.5 秒」叫出；往工具方向滑過去放開即切換，或原地放開後再點選。可在設定關閉。
 - 復原/重做以「每一頁」為單位，切換頁面後回來仍可復原。
+
+## 外觀
+
+- 淺色／深色／系統（跟著 iPad 的設定），在教材庫的外觀按鈕或書寫畫面的設定裡切換，每台裝置自己記（`localStorage['ts-theme']`）。
+- 顏色都用 CSS `light-dark()`，切換只是改 `color-scheme`；書寫的紙面一律白色，投影端一律深色背景。
 
 ## PWA 與離線
 

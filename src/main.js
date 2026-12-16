@@ -6,11 +6,13 @@ import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';
 import { openProjector } from './projector/projector.js';
 import { toast } from './ui/dialog.js';
+import { applyTheme } from './ui/theme.js';
 import { getClass } from './lib/store.js';
 import { preload } from './sync/auth.js';
 import { sync } from './sync/sync.js';
 import { token } from './sync/auth.js';
 
+applyTheme();
 const app = document.getElementById('app');
 let closeCurrent = null;
 let routing = Promise.resolve();
@@ -61,6 +63,10 @@ document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input,t
 if (!('indexedDB' in window)) {
   app.innerHTML = '<p style="padding:24px">這個瀏覽器無法在本機儲存資料（IndexedDB 不可用），請改用 Safari 並關閉無痕瀏覽。</p>';
 } else {
+  // 投影電腦把 App 安裝成應用程式後，從桌面圖示打開直接進投影畫面
+  try {
+    if (!location.hash && localStorage.getItem('ts-device') === 'projector' && matchMedia('(display-mode: standalone)').matches) history.replaceState(null, '', '#projector');
+  } catch { /* ignore */ }
   route();
   // 雲端同步：先載入 Google 登入元件（登入要在點擊當下開視窗，不能等下載）
   preload();
@@ -75,7 +81,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       immediate: true,
       onNeedRefresh() {
         // 投影端沒有人在書寫，而且提示訊息被隱藏（學生看得到）：直接更新
-        if (location.hash === '#projector') { updateSW(true); return; }
+        // 但投影中不要重新載入（會失去全螢幕和影片的聲音權限）：等老師停止投影再更新
+        if (location.hash === '#projector') {
+          const later = () => { if (document.body.dataset.pjLive === '1') setTimeout(later, 60 * 1000); else updateSW(true); };
+          later(); return;
+        }
         toast('有新版本可用，點這裡更新（筆跡都已儲存）', 0);
         const t = document.getElementById('toast');
         t.onclick = () => { t.classList.add('hide'); updateSW(true); };

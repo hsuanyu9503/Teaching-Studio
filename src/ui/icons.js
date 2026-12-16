@@ -26,4 +26,5 @@ export const ICONS = {
   dots: s('<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>'),
   note: s('<path d="M5.5 3.5h13a1 1 0 011 1v10.5l-5 5h-9a1 1 0 01-1-1v-14.5a1 1 0 011-1z"/><path d="M14.5 20v-5h5"/><path d="M8.5 8.5h7M8.5 12h4.5"/>'),
   open: s('<path d="M14 4.5h5.5V10"/><path d="M19.5 4.5L11 13"/><path d="M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/>'),
+  theme: s('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 000 17z" fill="currentColor"/>'),
 };
