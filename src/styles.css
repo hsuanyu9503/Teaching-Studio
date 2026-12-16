@@ -118,7 +118,12 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .lib-empty{grid-column:1/-1;max-width:520px;margin:10vh auto;text-align:center}
 .lib-empty h2{font-size:22px;margin:0 0 8px}
 .lib-empty p{color:var(--mute);font-size:16px;line-height:1.6;margin:0}
-.lib-foot{max-width:1240px;margin:40px auto 0;color:var(--mute);font-size:13px}
+.library{display:flex;flex-direction:column}
+.library>.lib-head,.library>.lib-grid,.library>.lib-foot{width:100%;flex:none}
+.lib-foot{max-width:1240px;margin:40px auto 0;padding-top:0;color:var(--mute);font-size:13px}
+.library>.lib-foot{margin-top:auto;padding-top:40px}
+.lib-foot p{margin:0}
+.lib-foot .lib-credit{margin-top:14px;text-align:center;font-size:12px;letter-spacing:.02em}
 .lib-foot b{font-weight:600;color:var(--fg,inherit)}
 
 /* 直式 iPad（寬度不足時）把工具列收窄，維持一列 */
