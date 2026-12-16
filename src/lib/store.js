@@ -95,6 +95,24 @@ export async function importPdf(file, progress) {
   }
 }
 
+/**
+ * 把一份 PDF 原檔存進 files（內容相同的共用同一筆），回傳 fileId。
+ * @param {ArrayBuffer} buf
+ * @param {string} name
+ * @param {number} pageCount
+ */
+export async function addFile(buf, name, pageCount) {
+  const hash = await sha256(buf);
+  if (hash) {
+    const same = await db.getAllByIndex('files', 'sha256', hash);
+    if (same.length) return same[0].id;
+  }
+  const id = uid();
+  await db.put('files', { id, name, type: 'application/pdf', size: buf.byteLength, sha256: hash, pageCount, createdAt: Date.now(), blob: new Blob([buf], { type: 'application/pdf' }) });
+  db.persist();
+  return id;
+}
+
 /** 讀取一份教材的某個圖層全部筆跡：Map<pageId, StrokeData[]> */
 export async function loadInk(materialId, layerId = LAYER_TEMPLATE) {
   const recs = await db.getAllByIndex('ink', 'materialId', materialId);
@@ -194,7 +212,11 @@ export async function deleteLesson(id) {
   await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => isLessonLayer(r.layerId, id)).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
 }
 /** 備註的存檔格式 */
-export const noteData = (r) => ({ id: r.id, z: r.z, t: 'note', s: r.s || '' });
+export const noteData = (r) => {
+  const o = { id: r.id, z: r.z, t: 'note', s: r.s || '' };
+  if (Array.isArray(r.k)) o.k = r.k.map((k) => ({ id: k.id, u: k.u, l: k.l || '' }));
+  return o;
+};
 /** 遮罩紀錄的存檔格式 */
 export const maskData = (k) => ({ id: k.id, z: k.z, t: 'mask', r: k.r.map((x) => Math.round(x * 100) / 100), c: k.c, l: k.l || '' });
 /** 取得（沒有就建立）某班使用某份教材的上課紀錄 */

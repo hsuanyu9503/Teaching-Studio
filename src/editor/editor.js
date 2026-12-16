@@ -1,7 +1,7 @@
 // 教材編輯畫面：PDF/空白頁 + 書寫。
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
-import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly } from '../ink/stroke.js';
+import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly, TEXT_SIZES, TEXT_BG, TEXT_LH, textPad, textHeight } from '../ink/stroke.js';
 import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 import * as store from '../lib/store.js';
@@ -37,6 +37,7 @@ const TEMPLATE = `
   <button id="t-hl" data-tool="hl" aria-label="螢光筆 (H)" title="螢光筆">${ICONS.hl}</button>
   <button id="t-eraser" data-tool="eraser" aria-label="橡皮擦 (E)" title="橡皮擦">${ICONS.eraser}</button>
   <button id="t-lasso" data-tool="lasso" aria-label="套索選取 (L)" title="套索選取">${ICONS.lasso}</button>
+  <button id="t-text" data-tool="text" aria-label="文字方塊 (T)" title="文字方塊">${ICONS.text}</button>
   <button id="t-mask" data-tool="mask" aria-label="遮罩 (M)" title="遮罩">${ICONS.mask}</button>
   <span class="sep"></span>
   <div id="vary"></div>
@@ -49,16 +50,23 @@ const TEMPLATE = `
 <aside id="side" hidden aria-label="頁面">
   <div id="thumbs" role="list"></div>
   <div id="side-act">
-    <button id="p-add" title="在這頁後面插入空白頁" aria-label="插入空白頁">${ICONS.addPage}</button>
+    <button id="p-add" title="新增頁面：空白頁、圖片或 PDF" aria-label="新增頁面" aria-haspopup="menu" aria-expanded="false">${ICONS.addPage}</button>
     <button id="p-del" title="刪除這頁" aria-label="刪除頁面">${ICONS.trash}</button>
   </div>
 </aside>
+<div id="add-pop" hidden role="menu" aria-label="新增頁面">
+  <button id="p-blank" role="menuitem">${ICONS.addPage}<span>空白頁</span></button>
+  <label id="p-img" role="menuitem">${ICONS.image}<span>圖片<small>可一次選多張</small></span><input type="file" accept="image/*" multiple hidden></label>
+  <label id="p-pdf" role="menuitem">${ICONS.pdf}<span>PDF<small>選要加入的頁面</small></span><input type="file" accept="application/pdf,.pdf" hidden></label>
+</div>
 <div id="nav">
   <button id="pg-prev" aria-label="上一頁">${ICONS.prev}</button>
   <span id="pg-num" aria-live="polite"></span>
   <button id="pg-next" aria-label="下一頁">${ICONS.next}</button>
 </div>
-<div id="selbar"><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
+<div id="selbar"><button id="s-edit">編輯文字</button><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
+<textarea id="txt-ed" hidden aria-label="文字方塊內容" autocomplete="off"></textarea>
+<div id="txt-pop" hidden role="menu" aria-label="文字方塊樣式"></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
 <div id="link-live" hidden><span></span><button id="link-play" hidden>暫停</button><button id="link-close">關閉，回到白板</button></div>
@@ -150,7 +158,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let anim = null;
   let tool = 'pen';
   let act = 'ink'; // 目前寫在哪個圖層：ink（一般）或 priv（老師專用）
-  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 } };
+  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 }, text: { c: 0, s: 1, b: '' } };
   let sel = null; // {ids:Set, box}
   let hidden = new Set();
   let sceneDirty = true, liveDirty = true;
@@ -262,7 +270,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function viewChanged() {
     sceneDirty = liveDirty = true;
     $('zoom').textContent = Math.round(view.k / fitK() * 100) + '%';
-    placeSel();
+    placeSel(); placeEdit();
     scheduleTile();
   }
   const toWorld = (cx, cy) => [(cx - view.x) / view.k, (cy - view.y) / view.k];
@@ -385,7 +393,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     }
     const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
     const inView = (s) => { geom(s); const b = s.box; return b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; };
-    const vis = isCur ? (s) => !hidden.has(s.id) && inView(s) : null;
+    const gid = isCur ? textHiddenId() : null;
+    const vis = isCur ? (s) => !hidden.has(s.id) && s.id !== gid && inView(s) : null;
     const priv = act === 'priv';
     // 切到老師專用時，一般筆跡變淡，老師專用的看得清楚
     c.save(); if (priv) c.globalAlpha = .4;
@@ -520,6 +529,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       c.save(); rrect(c, r[0], r[1], r[2] - r[0], r[3] - r[1], 8 / view.k); c.globalAlpha = .35; c.fillStyle = MASK_COLORS[cur.mask.c]; c.fill();
       c.globalAlpha = 1; c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = MASK_COLORS[cur.mask.c]; c.stroke(); c.restore();
     }
+    drawTextSel(c);
     const e = erasing ? erasing.last : hover;
     if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
   }
@@ -537,6 +547,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const r = SIZES.eraser[cur.eraser.s], op = erasing.op; let hit = false;
     const sx0 = Math.min(a[0], b[0]) - r, sy0 = Math.min(a[1], b[1]) - r, sx1 = Math.max(a[0], b[0]) + r, sy1 = Math.max(a[1], b[1]) + r;
     for (const st of strokes.slice()) {
+      if (st.t === 'text') continue; // 文字方塊不會被擦掉（要刪請選取後按刪除）
       geom(st); const bx = st.box; if (bx[2] < sx0 || bx[0] > sx1 || bx[3] < sy0 || bx[1] > sy1) continue;
       const p = st.p, n = p.length / 3, rr = r + st.s / 2;
       if (cur.eraser.mode === 'whole') {
@@ -564,6 +575,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function selBox() { let b = [1e9, 1e9, -1e9, -1e9]; for (const s of strokes) if (sel.ids.has(s.id)) { geom(s); const x = s.box; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; } return b; }
   function setSel(ids) { sel = ids.size ? { ids, box: null } : null; if (sel) sel.box = selBox(); liveDirty = true; placeSel(); }
   function clearSel() {
+    finishEdit();
+    if (txtSel) { txtSel = null; liveDirty = true; placeSel(); }
     if (sel || moving) { sel = null; moving = null; hidden.clear(); sceneDirty = liveDirty = true; placeSel(); }
     if (maskSel) { maskSel = null; sceneDirty = true; placeSel(); }
   }
@@ -571,11 +584,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const sb = $('selbar');
     const mk2 = maskSel && masksOf().find((k) => k.id === maskSel);
     if (maskSel && !mk2) maskSel = null;
-    if ((!sel && !mk2) || moving || maskAct || swipeDx) { sb.style.display = 'none'; return; }
+    const tk = !edit && !sel && selText();
+    if ((!sel && !mk2 && !tk) || moving || maskAct || txtAct || swipeDx) { sb.style.display = 'none'; return; }
     for (const id of ['s-open', 's-label']) $(id).hidden = !mk2;
+    $('s-edit').hidden = !tk;
     $('s-copy').hidden = !!mk2;
     if (mk2) $('s-open').textContent = isOpen(mk2.id) ? '蓋上' : '掀開';
-    const b = mk2 ? mk2.r : sel.box, x = (b[0] + b[2]) / 2 * view.k + view.x, y = b[1] * view.k + view.y;
+    const b = mk2 ? mk2.r : tk ? tk.r : sel.box, x = (b[0] + b[2]) / 2 * view.k + view.x, y = b[1] * view.k + view.y;
     sb.style.display = 'flex'; const w = sb.offsetWidth, h = sb.offsetHeight;
     sb.style.left = Math.max(8, Math.min(W - w - 8, x - w / 2)) + 'px';
     const top = bar.getBoundingClientRect().bottom;
@@ -586,17 +601,21 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (poly.length < 3) return;
     const ids = new Set();
     for (const s of strokes) {
+      if (s.t === 'text') { if (inPoly((s.r[0] + s.r[2]) / 2, (s.r[1] + s.r[3]) / 2, poly)) ids.add(s.id); continue; }
       const n = s.p.length / 3, step = Math.max(1, Math.floor(n / 24)); let tot = 0, inn = 0;
       for (let i = 0; i < n; i += step) { tot++; if (inPoly(s.p[i * 3], s.p[i * 3 + 1], poly)) inn++; }
       if (tot && inn / tot >= .5) ids.add(s.id);
     }
     setSel(ids);
   }
-  function moved(st, dx, dy) { const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p }; }
+  function moved(st, dx, dy) {
+    if (st.t === 'text') { const r = st.r; return { ...toData(st), r: [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy].map((v) => +v.toFixed(2)) }; }
+    const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p }; }
   function selStrokes() { return strokes.filter((s) => sel.ids.has(s.id)); }
   const selMask = () => maskSel && masksOf().find((k) => k.id === maskSel);
   $('s-del').onclick = () => {
     const k = selMask(); if (k) { clearSel(); commit({ L: 'mask', rm: [k], add: [] }); return; }
+    const tk = selText(); if (tk && !sel) { clearSel(); commit({ rm: [tk], add: [] }); return; }
     if (!sel) return; const rm = selStrokes(); clearSel(); commit({ rm, add: [] });
   };
   $('s-open').onclick = () => { const k = selMask(); if (k) toggleMask(k); };
@@ -606,15 +625,174 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (l == null || closed) return;
     const n = replaceMask(k, { l: l.trim().slice(0, 40) }); maskSel = n.id; sceneDirty = true; placeSel();
   };
-  $('s-copy').onclick = () => { if (!sel) return; const add = selStrokes().map((s) => { const c = moved(s, 24, 24); return mk(c.t, c.c, c.s, c.p); }); commit({ rm: [], add }); setSel(new Set(add.map((s) => s.id))); };
-  function recolor(c) { const rm = selStrokes().filter((s) => s.t === 'pen'); if (!rm.length) return; const add = rm.map((s) => ({ ...toData(s), c })); commit({ rm, add }); sel.box = selBox(); liveDirty = true; }
+  const dup = (s) => { const c = moved(s, 24, 24); return c.t === 'text' ? { ...c, id: uid(), z: nextZ() } : mk(c.t, c.c, c.s, c.p); };
+  $('s-copy').onclick = () => {
+    const tk = !sel && selText();
+    if (tk) { const n = dup(tk); commit({ rm: [], add: [n] }); txtSel = n.id; liveDirty = true; placeSel(); return; }
+    if (!sel) return; const add = selStrokes().map(dup); commit({ rm: [], add }); setSel(new Set(add.map((s) => s.id)));
+  };
+  $('s-edit').onclick = () => { const tk = selText(); if (tk) startEdit(tk); };
+  function recolor(c) { const rm = selStrokes().filter((s) => s.t === 'pen' || s.t === 'text'); if (!rm.length) return; const add = rm.map((s) => ({ ...toData(s), c })); commit({ rm, add }); sel.box = selBox(); liveDirty = true; }
+
+  // ---------- 文字方塊 ----------
+  // 和筆畫存在同一個圖層（一般或老師專用），一起復原、同步、投影、匯出。
+  // 點空白處新增（拖一下可以決定寬度）；點方塊選取（可拖移、拖右下角圓點改寬度），再點一次編輯文字。
+  const TXT_STYLES = [['', '無'], ['line', '外框'], ['y', '黃色便利貼'], ['b', '藍色便利貼'], ['p', '粉色便利貼'], ['g', '綠色便利貼']];
+  let txtSel = null; // 選取的文字方塊 id（目前圖層）
+  let txtAct = null; // {pid, mode:'new'|'move'|'size', id, from, to, sx, sy, moved}
+  let edit = null; // 編輯中：{id|null(新的), L, r, f, c, b, s}
+  const ta = $('txt-ed');
+  const selText = () => (txtSel && strokes.find((s) => s.id === txtSel && s.t === 'text')) || null;
+  function hitText(w) {
+    for (let i = strokes.length - 1; i >= 0; i--) { const s = strokes[i]; if (s.t !== 'text') continue; const r = s.r; if (w[0] >= r[0] && w[0] <= r[2] && w[1] >= r[1] && w[1] <= r[3]) return s; }
+    return null;
+  }
+  const onHandle = (k, cx, cy) => Math.hypot(cx - (k.r[2] * view.k + view.x), cy - (k.r[3] * view.k + view.y)) < 26;
+  /** 新方塊的預設，或選取／編輯中方塊目前的設定 */
+  const txtProps = () => edit || selText() || { c: PALETTE.pen[cur.text.c], f: TEXT_SIZES[cur.text.s], b: cur.text.b };
+  /** 畫面上暫時不畫的方塊（編輯中、拖動中） */
+  const textHiddenId = () => edit?.id || (txtAct?.moved && txtAct.mode !== 'new' ? txtAct.id : null);
+  const withH = (n) => { n.r = n.r.map((v) => +v.toFixed(2)); n.r[3] = +(n.r[1] + textHeight(n)).toFixed(2); return n; };
+  /** 拖動／改寬度中的樣子 */
+  function ghost(a) {
+    const k = a?.moved && a.id && strokes.find((s) => s.id === a.id);
+    if (!k) return null;
+    if (a.mode === 'move') {
+      const dx = Math.max(-k.r[0], Math.min(page.w - k.r[2], a.to[0] - a.from[0])), dy = Math.max(-k.r[1], Math.min(page.h - k.r[3], a.to[1] - a.from[1]));
+      return moved(k, dx, dy);
+    }
+    const w = Math.max(k.f * 1.5, Math.min(page.w - k.r[0], a.to[0] - k.r[0]));
+    return withH({ ...toData(k), r: [k.r[0], k.r[1], +(k.r[0] + w).toFixed(2), k.r[3]] });
+  }
+  function drawTextSel(c) {
+    const g = ghost(txtAct);
+    if (g) paint(c, g);
+    let r = g?.r || (!edit && selText()?.r);
+    if (txtAct?.mode === 'new' && txtAct.moved) { const a = txtAct; r = [Math.min(a.from[0], a.to[0]), a.from[1] - 4, Math.max(a.from[0], a.to[0]), a.from[1] + TEXT_SIZES[cur.text.s] * 1.6]; }
+    if (!r) return;
+    const k = view.k;
+    c.save(); c.setLineDash([6 / k, 5 / k]); c.lineWidth = 1.5 / k; c.strokeStyle = '#ff2e7e';
+    c.strokeRect(r[0] - 5 / k, r[1] - 5 / k, r[2] - r[0] + 10 / k, r[3] - r[1] + 10 / k);
+    if (txtAct?.mode !== 'new') { c.setLineDash([]); c.beginPath(); c.arc(r[2] + 5 / k, r[3] + 5 / k, 8 / k, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5 / k; c.stroke(); }
+    c.restore();
+  }
+  function finishText(w) {
+    const a = txtAct; txtAct = null; sceneDirty = liveDirty = true;
+    if (!w) { placeSel(); return; }
+    a.to = w;
+    if (!a.moved) { textTap(w); return; }
+    if (a.mode === 'new') {
+      const x0 = Math.min(a.from[0], w[0]), x1 = Math.max(a.from[0], w[0]);
+      newText(x0, a.from[1], x1 - x0);
+      return;
+    }
+    const k = strokes.find((s) => s.id === a.id), g = ghost(a);
+    if (k && g) { commit({ rm: [k], add: [g] }); txtSel = g.id; }
+    placeSel();
+  }
+  /** 點一下：點到方塊選取（已選取就編輯），點空白處取消選取或新增 */
+  function textTap(w) {
+    const k = hitText(w);
+    if (k) { if (txtSel === k.id) startEdit(k); else { txtSel = k.id; liveDirty = true; placeSel(); ui(); } return; }
+    if (txtSel) { txtSel = null; liveDirty = true; placeSel(); ui(); return; }
+    const f = TEXT_SIZES[cur.text.s];
+    newText(w[0], w[1] - f * .75, 0);
+  }
+  function newText(x, y, w) {
+    const f = TEXT_SIZES[cur.text.s];
+    w = Math.min(page.w, Math.max(w * 1 || f * 12, f * 3));
+    x = Math.max(0, Math.min(page.w - w, x)); y = Math.max(0, Math.min(page.h - f * 2, y));
+    startEdit({ id: null, t: 'text', r: [x, y, x + w, y + f * TEXT_LH], s: '', c: PALETTE.pen[cur.text.c], f, b: cur.text.b });
+  }
+  function startEdit(k) {
+    finishEdit();
+    edit = { id: k.id, L: act, r: k.r.slice(), f: k.f, c: k.c, b: k.b || '', s: k.s || '' };
+    txtSel = k.id;
+    ta.value = edit.s;
+    ta.hidden = false;
+    placeEdit();
+    ta.focus({ preventScroll: true });
+    sceneDirty = liveDirty = true; placeSel(); ui();
+    setTimeout(revealEdit, 450);
+  }
+  function placeEdit() {
+    if (!edit) return;
+    const k = view.k, e = edit, pad = textPad(e);
+    Object.assign(ta.style, {
+      left: e.r[0] * k + view.x + 'px', top: e.r[1] * k + view.y + 'px', width: (e.r[2] - e.r[0]) * k + 'px',
+      fontSize: e.f * k + 'px', lineHeight: String(TEXT_LH), padding: pad * k + 'px', color: e.c,
+      background: e.b && e.b !== 'line' ? TEXT_BG[e.b] : 'rgba(255,255,255,.75)',
+      borderColor: e.b === 'line' ? e.c : 'transparent', borderWidth: (e.b === 'line' ? Math.max(2, e.f * .06) * k : 0) + 'px',
+      borderRadius: (e.b ? Math.min(e.f * .3, (e.r[2] - e.r[0]) / 6) * k : 0) + 'px',
+    });
+    ta.style.height = '0px';
+    ta.style.height = Math.max(ta.scrollHeight, (e.f * TEXT_LH + pad * 2) * k) + 'px';
+  }
+  /** 鍵盤蓋住輸入框時把頁面往上推 */
+  function revealEdit() {
+    if (!edit || !window.visualViewport) return;
+    const vv = visualViewport, b = ta.getBoundingClientRect();
+    const bottom = vv.offsetTop + vv.height - 16, top = bar.getBoundingClientRect().bottom + 8;
+    if (b.bottom > bottom) { const dy = Math.min(b.bottom - bottom, b.top - top); if (dy > 0) animateView({ x: view.x, y: view.y - dy, k: view.k }, 200); }
+  }
+  function finishEdit() {
+    if (!edit) return;
+    const e = edit; edit = null;
+    const s = ta.value.replace(/\s+$/, '').slice(0, 5000);
+    ta.hidden = true; ta.blur();
+    const a = arrOf(e.L), old = e.id && a.find((x) => x.id === e.id);
+    if (!s) { if (old) commit({ L: e.L, rm: [old], add: [] }); txtSel = null; }
+    else {
+      const n = withH({ id: old?.id || uid(), z: old?.z ?? nextZ(), t: 'text', r: e.r, s, c: e.c, f: e.f, b: e.b });
+      if (!old || old.s !== n.s || old.c !== n.c || old.f !== n.f || old.b !== n.b) commit({ L: e.L, rm: old ? [old] : [], add: [n] });
+      txtSel = null; // 編輯完不留選取：再點一下是選取，不會又進入編輯
+    }
+    sceneDirty = liveDirty = true; placeSel(); ui();
+  }
+  on(ta, 'input', placeEdit);
+  on(ta, 'blur', () => setTimeout(() => { if (edit && document.activeElement !== ta) finishEdit(); }, 0));
+  on(ta, 'keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); finishEdit(); } });
+  on(ta, 'pointerdown', (e) => e.stopPropagation());
+  // iPad：鍵盤要在使用者的觸控裡叫出來，pointerup 之後的 touchend 再補一次
+  on(board, 'touchend', () => { if (edit && document.activeElement !== ta) ta.focus({ preventScroll: true }); });
+  if (window.visualViewport) on(visualViewport, 'resize', () => { if (edit) setTimeout(revealEdit, 50); });
+  /** 改顏色、字級、樣式：編輯中或選取中的方塊跟著改，也成為新方塊的預設 */
+  function applyText(patch) {
+    if (patch.c) cur.text.c = Math.max(0, PALETTE.pen.indexOf(patch.c));
+    if (patch.f) cur.text.s = Math.max(0, TEXT_SIZES.indexOf(patch.f));
+    if (patch.b != null) cur.text.b = patch.b;
+    if (edit) { Object.assign(edit, patch); placeEdit(); ta.focus({ preventScroll: true }); ui(); return; }
+    const k = selText();
+    if (k) { const n = withH({ ...toData(k), ...patch }); commit({ rm: [k], add: [n] }); txtSel = n.id; placeSel(); }
+    ui();
+  }
+  const styleChip = (b) => `<i class="tchip" style="${b === 'line' ? 'background:#fff;box-shadow:inset 0 0 0 2px currentColor' : b ? `background:${TEXT_BG[b]}` : ''}">A</i>`;
+  const pop = $('txt-pop');
+  function togglePop(btn) {
+    if (!pop.hidden) { closePop(); return; }
+    const p = txtProps();
+    pop.innerHTML = `<div class="tp-sizes">${TEXT_SIZES.map((f, i) => `<button data-f="${f}" class="${f === p.f ? 'on' : ''}" aria-label="字級 ${i + 1}"><b style="font-size:${[14, 19, 26][i]}px">A</b>${['小', '中', '大'][i]}</button>`).join('')}</div>`
+      + TXT_STYLES.map(([v, l]) => `<button data-b="${v}" class="${v === p.b ? 'on' : ''}" role="menuitem">${styleChip(v)}<span>${l}</span></button>`).join('');
+    pop.hidden = false;
+    const r = btn.getBoundingClientRect();
+    pop.style.top = r.bottom + 8 + 'px';
+    pop.style.left = Math.max(8, Math.min(W - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px';
+  }
+  function closePop() { pop.hidden = true; }
+  on(pop, 'pointerdown', (e) => { if (edit) e.preventDefault(); });
+  on(pop, 'click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.f) { applyText({ f: +b.dataset.f }); pop.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === b)); return; }
+    closePop(); applyText({ b: b.dataset.b });
+  });
 
   // ---------- 換頁 ----------
   function cancelInput() {
-    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null;
+    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null; txtAct = null;
   }
   function setPage(i) {
     i = Math.max(0, Math.min(pages.length - 1, i));
+    finishEdit();
     flush();
     clearSel(); cancelInput(); cancelHold(); closeRing();
     if (tile) { freeCanvas(tile.canvas); tile = null; }
@@ -660,7 +838,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     drawing.pred = pred.slice(0, 2).map((ev) => { const [x, y] = toWorld(ev.clientX, ev.clientY); return [x, y, ev.pressure || .5]; });
   }
   on(board, 'pointerdown', (e) => {
-    closePanel();
+    closePanel(); closePop();
     if (ring) { closeRing(); return; } // 轉盤開著時點其他地方：只關閉轉盤
     if (e.pointerType === 'mouse' && e.button !== 0) { startPan(e); return; }
     if (canDraw(e)) {
@@ -678,6 +856,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         const k = hitMask(w);
         // 上課：點一下掀開／蓋回。備課：拖空白處畫新遮罩、拖遮罩移動、點遮罩選取
         maskAct = { pid: e.pointerId, mode: lesson ? 'tap' : k ? 'move' : 'new', id: k?.id || null, from: w, to: w, sx: e.clientX, sy: e.clientY };
+      } else if (tool === 'text') {
+        if (edit) { finishEdit(); liveDirty = true; return; } // 編輯中點到外面：只結束編輯
+        const k0 = selText();
+        const size = k0 && onHandle(k0, e.clientX, e.clientY);
+        const k = size ? k0 : hitText(w);
+        txtAct = { pid: e.pointerId, mode: size ? 'size' : k ? 'move' : 'new', id: k?.id || null, from: w, to: w, sx: e.clientX, sy: e.clientY, moved: false };
+        placeSel();
       } else if (tool === 'lasso') {
         if (sel) { const b = sel.box; if (w[0] >= b[0] && w[0] <= b[2] && w[1] >= b[1] && w[1] <= b[3]) { moving = { pid: e.pointerId, from: w, dx: 0, dy: 0 }; hidden = new Set(sel.ids); sceneDirty = true; placeSel(); liveDirty = true; return; } clearSel(); }
         lasso = { pid: e.pointerId, poly: [w] };
@@ -718,6 +903,12 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true; return;
     }
     if (lasso && e.pointerId === lasso.pid) { lasso.poly.push(toWorld(...rel(e))); liveDirty = true; return; }
+    if (txtAct && e.pointerId === txtAct.pid) {
+      txtAct.to = toWorld(...rel(e));
+      if (Math.hypot(e.clientX - txtAct.sx, e.clientY - txtAct.sy) > 8) txtAct.moved = true;
+      sceneDirty = liveDirty = true;
+      return;
+    }
     if (maskAct && e.pointerId === maskAct.pid) {
       maskAct.to = toWorld(...rel(e));
       if (maskAct.mode === 'move') sceneDirty = true; else liveDirty = true;
@@ -772,6 +963,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true;
     } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
     else if (lasso && e.pointerId === lasso.pid) { finishLasso(); }
+    else if (txtAct && e.pointerId === txtAct.pid) { finishText(e.type === 'pointerup' ? toWorld(...rel(e)) : null); }
     else if (maskAct && e.pointerId === maskAct.pid) { finishMask(e.type === 'pointerup' ? toWorld(...rel(e)) : null, e); }
     else if (moving && e.pointerId === moving.pid) {
       const { dx, dy } = moving; moving = null; hidden.clear();
@@ -812,6 +1004,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }
   /** 手指點一下：點到遮罩就掀開／蓋回（備課時是預覽，不存檔） */
   function fingerTap(cx, cy) {
+    if (edit) { finishEdit(); return; }
+    if (tool === 'text') { textTap(toWorld(cx, cy)); return; }
     const k = hitMask(toWorld(cx, cy));
     if (k) toggleMask(k);
   }
@@ -835,8 +1029,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { $('s-del').click(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); flip(1); return; }
     if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); flip(-1); return; }
-    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
-    if ((e.key === 'Delete' || e.key === 'Backspace') && maskSel) { $('s-del').click(); return; }
+    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask', t: 'text' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (maskSel || txtSel)) { $('s-del').click(); return; }
     if (e.key === 'Escape') { clearSel(); closePanel(); closeRing(); }
   });
 
@@ -886,7 +1080,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const place = (el, deg, r) => { el.style.transform = `translate(${Math.cos(rad(deg)) * r}px, ${Math.sin(rad(deg)) * r}px)`; };
   /** 顏色：筆類工具，或套索已選取時可換選取筆畫的顏色；粗細：筆類與橡皮擦 */
   const colorTool = () => (tool === 'pen' || tool === 'hl') ? tool : (tool === 'lasso' && sel ? 'pen' : null);
-  const sizeTool = () => (tool === 'lasso' || tool === 'mask' ? null : tool);
+  const sizeTool = () => (tool === 'lasso' || tool === 'mask' || tool === 'text' ? null : tool);
   function openRing(x, y, pid) {
     const reach = SUB_R + 30;
     // 右手：弧在筆尖左側；太靠邊時翻到另一側
@@ -994,7 +1188,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (t === 'undo') { undo(); refreshRing(); return; } // 點復原：轉盤留著可連點
     setTool(t); closeRing();
   }));
-  function setTool(t) { if (t !== 'lasso') clearSel(); tool = t; hover = null; liveDirty = true; ui(); }
+  function setTool(t) { closePop(); if (t !== 'lasso') clearSel(); else finishEdit(); tool = t; hover = null; liveDirty = true; ui(); }
   root.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   function ui() {
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
@@ -1006,6 +1200,11 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (tool === 'mask') {
       if (!lesson) h += MASK_COLORS.map((col, i) => `<button class="sw${i === cur.mask.c ? ' on' : ''}" data-mc="${i}" aria-label="遮罩顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('') + '<span class="sep"></span>';
       h += `<div class="seg"><button data-ma="open" title="這一頁的遮罩全部掀開">全掀開</button><button data-ma="close" title="這一頁的遮罩全部蓋上">全蓋上</button></div>`;
+    } else if (tool === 'text') {
+      const p = txtProps();
+      h += PALETTE.pen.map((col, i) => `<button class="sw${col === p.c ? ' on' : ''}" data-tc="${i}" aria-label="文字顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('');
+      h += '<span class="sep tsz-sep"></span>' + TEXT_SIZES.map((f, i) => `<button class="tsz${f === p.f ? ' on' : ''}" data-ts="${i}" aria-label="字級 ${i + 1}"><b style="font-size:${[13, 17, 23][i]}px">A</b></button>`).join('');
+      h += `<span class="sep"></span><button class="tstyle" data-tstyle aria-label="字級、背景與外框" title="字級、背景與外框">${styleChip(p.b)}</button>`;
     } else if (tool !== 'lasso') {
       const c = cur[tool]; if (h) h += '<span class="sep"></span>';
       h += [0, 1, 2].map((i) => `<button class="sz${i === c.s ? ' on' : ''}" data-s="${i}" aria-label="粗細 ${i + 1}"><i style="width:${[6, 10, 15][i]}px;height:${[6, 10, 15][i]}px"></i></button>`).join('');
@@ -1022,7 +1221,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     $('pg-next').disabled = pageIdx >= pages.length - 1;
     $('b-side').classList.toggle('on', !side.hidden);
     $('p-del').disabled = lesson ? !isLessonPage(page) : m.pages.length <= 1;
-    $('p-add').title = lesson ? '插入只屬於本班的空白頁' : '在這頁後面插入空白頁';
+    $('p-add').title = lesson ? '新增只屬於本班的頁面：空白頁、圖片或 PDF' : '在這頁後面新增頁面：空白頁、圖片或 PDF';
     if ($('panel').classList.contains('open')) {
       const kb = (JSON.stringify(strokes.map(toData)).length / 1024).toFixed(1);
       const who = (lesson ? '本班' : '') + (act === 'priv' ? '老師專用 ' : lesson ? ' ' : '');
@@ -1047,8 +1246,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (b.dataset.m) cur.eraser.mode = b.dataset.m;
     if (b.dataset.mc != null) { cur.mask.c = +b.dataset.mc; const k = selMask(); if (k) { const n = replaceMask(k, { c: MASK_COLORS[cur.mask.c] }); maskSel = n.id; } }
     if (b.dataset.ma) setOpen(masksOf().map((k) => k.id), b.dataset.ma === 'open');
+    if (b.dataset.tc != null) applyText({ c: PALETTE.pen[+b.dataset.tc] });
+    if (b.dataset.ts != null) applyText({ f: TEXT_SIZES[+b.dataset.ts] });
+    if (b.dataset.tstyle != null) { togglePop(b); return; }
     ui();
   });
+  // 編輯文字時按工具列：不要讓輸入框失去焦點（改顏色、字級時繼續打字）
+  on(vary, 'pointerdown', (e) => { if (edit) e.preventDefault(); });
   function setAct(a) {
     if (a === act) return;
     clearSel(); cancelInput(); cancelHold(); closeRing();
@@ -1209,22 +1413,95 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     m.pages.splice(to, 0, p);
     afterPagesChanged();
   }
-  $('p-add').onclick = () => {
-    const np = store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid');
+  /** 在目前頁後面依序插入頁面（上課時只屬於本班） */
+  function insertPages(list) {
     if (lesson) {
-      // 只屬於本班的頁：插在目前頁後面
       if (isLessonPage(page)) {
-        np.afterId = page.afterId;
-        lesson.pages.splice(lesson.pages.indexOf(page) + 1, 0, np);
+        list.forEach((np) => (np.afterId = page.afterId));
+        lesson.pages.splice(lesson.pages.indexOf(page) + 1, 0, ...list);
       } else {
-        np.afterId = page.id;
+        list.forEach((np) => (np.afterId = page.id));
         const i = lesson.pages.findIndex((p) => p.afterId === page.id);
-        if (i >= 0) lesson.pages.splice(i, 0, np); else lesson.pages.push(np);
+        if (i >= 0) lesson.pages.splice(i, 0, ...list); else lesson.pages.push(...list);
       }
-    } else m.pages.splice(m.pages.indexOf(page) + 1, 0, np);
+    } else m.pages.splice(m.pages.indexOf(page) + 1, 0, ...list);
     afterPagesChanged();
+  }
+  // ---- 新增頁面選單（＋）：空白頁、圖片、PDF ----
+  const addPop = $('add-pop');
+  function closeAdd() { addPop.hidden = true; $('p-add').setAttribute('aria-expanded', 'false'); }
+  $('p-add').onclick = () => {
+    if (!addPop.hidden) { closeAdd(); return; }
+    $('p-blank').querySelector('span').textContent = lesson ? '空白頁（本班）' : '空白頁';
+    addPop.hidden = false; $('p-add').setAttribute('aria-expanded', 'true');
+    const r = $('p-add').getBoundingClientRect();
+    addPop.style.left = Math.max(8, r.left - 4) + 'px';
+    addPop.style.bottom = (innerHeight - r.top + 8) + 'px';
+  };
+  on(document, 'pointerdown', (e) => { if (!addPop.hidden && !e.target.closest('#add-pop,#p-add')) closeAdd(); }, { capture: true });
+  // 圖片、PDF 是 <label>：點下去直接打開選檔（iPad 要在點擊當下開），選單稍後收起
+  for (const id of ['p-img', 'p-pdf']) on($(id), 'click', () => setTimeout(closeAdd, 400));
+  $('p-blank').onclick = () => {
+    closeAdd();
+    insertPages([store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid')]);
     flip(1);
   };
+  /** 圖片／PDF 加進來的頁：原檔記在教材的 fileIds（上課加的也是，才會同步、投影端讀得到） */
+  function insertFilePages(list) {
+    if (closed || !list?.length) return;
+    finishEdit();
+    const ids = new Set(m.fileIds || []);
+    let added = false;
+    for (const p of list) if (!ids.has(p.fileId)) { ids.add(p.fileId); added = true; }
+    if (added) { m.fileIds = [...ids]; materialDirty = true; }
+    // 新教材只有一頁、還沒寫過的空白頁：加進來的頁直接取代它（不會多一張空白頁）
+    const only = !lesson && m.pages.length === 1 && page.type === 'blank' && page === m.pages[0] && isEmptyPage(page.id) ? page : null;
+    insertPages(list);
+    if (only) dropPage(only);
+    if (lesson && added) flush();
+    cloud.schedule(1500); // 投影端要從雲端硬碟讀新的檔案
+    setPage(pages.indexOf(list[0]));
+    toast(`已加入 ${list.length} 頁`);
+  }
+  const imgIn = $('p-img').querySelector('input'), pdfIn = $('p-pdf').querySelector('input');
+  imgIn.onchange = async () => {
+    const fs = [...(imgIn.files || [])]; imgIn.value = '';
+    if (!fs.length) return;
+    const { imagePage } = await import('./addpages.js');
+    const out = [];
+    try {
+      for (const [i, f] of fs.entries()) { toast(fs.length > 1 ? `正在加入圖片… ${i + 1} / ${fs.length}` : '正在加入圖片…', 0); out.push(await imagePage(f)); }
+    } catch (e) { console.error(e); toast('無法加入圖片：' + (e?.message || e), 6000); }
+    hideToast();
+    insertFilePages(out);
+  };
+  pdfIn.onchange = async () => {
+    const f = pdfIn.files?.[0]; pdfIn.value = '';
+    if (!f) return;
+    try {
+      toast('正在開啟 PDF…', 0);
+      const { pickPdfPages } = await import('./addpages.js');
+      const list = await pickPdfPages(f);
+      hideToast();
+      insertFilePages(list);
+    } catch (e) { console.error(e); toast(e?.message || String(e), 6000); }
+  };
+  function isEmptyPage(pid) {
+    for (const mp of layerMaps.values()) if (mp?.get(pid)?.length) return false;
+    return !stacks.get(pid)?.u.length;
+  }
+  /** 拿掉一頁（不詢問）：頁面、各圖層、快取一起清掉 */
+  function dropPage(gone) {
+    m.pages.splice(m.pages.indexOf(gone), 1);
+    for (const mp of layerMaps.values()) mp?.delete(gone.id);
+    stacks.delete(gone.id);
+    for (const k of [...dirty]) if (k.endsWith('\n' + gone.id)) dirty.delete(k);
+    const b = bases.get(gone.id); if (b) { cancelRender(b.job); freeCanvas(b.canvas); bases.delete(gone.id); }
+    coverDirty = true;
+    saving = saving.then(() => store.deletePageData(m, gone.id)).catch(console.error);
+    pages = store.mergePages(m, lesson);
+    sidebar.render();
+  }
   $('p-del').onclick = async () => {
     const own = isLessonPage(page);
     if (lesson && !own) { toast('範本的頁面請在備課模式刪除；上課時只能刪除本班加的頁'); return; }
@@ -1347,9 +1624,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
 
   // ---------- 生命週期 ----------
   on(window, 'resize', () => { resize(); fit(); ensureBase(page); });
-  on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { notes.flush(); flushMeta(); flush(); } });
+  on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { finishEdit(); notes.flush(); flushMeta(); flush(); } });
   on(window, 'pagehide', () => { notes.flush(); flushMeta(); flush(); });
   document.fonts?.ready.then(() => { sceneDirty = true; }); // 遮罩標籤用介面字體
+  on(window, 'ts-font', () => { sceneDirty = true; }); // 文字方塊的字形載入後重畫
 
   ctxLabel();
   castUi();
@@ -1362,6 +1640,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
 
   return async function close() {
     if (closed) return;
+    finishEdit();
     closed = true;
     ac.abort();
     clearTimeout(tileT);

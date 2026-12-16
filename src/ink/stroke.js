@@ -20,7 +20,85 @@ export function mk(t, c, s, p, z, id) {
   return { id: id || uid(), z: z ?? nextZ(), t, c, s, p };
 }
 export function toData(st) {
+  if (st.t === 'text') return { id: st.id, z: st.z, t: 'text', r: st.r, s: st.s, c: st.c, f: st.f, b: st.b || '' };
   return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p: st.p };
+}
+
+// ---------- 文字方塊 ----------
+/**
+ * 文字方塊（和筆畫存在同一個圖層，一起同步、投影、存回範本）
+ * @typedef {{id:string, z:number, t:'text', r:number[], s:string, c:string, f:number, b:string}} TextData
+ * r = [x0, y0, x1, y1]（高度依內容自動算好存下來，各裝置不必重新排版也知道範圍）
+ * f = 字級（世界座標），b = 樣式：'' 無框、'line' 外框、'y'/'b'/'p'/'g' 便利貼底色
+ */
+export const TEXT_SIZES = [32, 48, 72];
+export const TEXT_BG = { y: '#fff1a6', b: '#d4ebff', p: '#ffd8e8', g: '#d6f3d1' };
+export const TEXT_LH = 1.35;
+export const textFont = (f) => `${f}px Iansui, "PingFang TC", "Noto Sans TC", sans-serif`;
+export const textPad = (st) => (st.b ? st.f * .45 : st.f * .12);
+let mctx = null;
+const measurer = () => (mctx ||= document.createElement('canvas').getContext('2d'));
+/** 依寬度換行：中文逐字、英文以單字為單位（太長的單字再逐字斷） */
+export function textLines(s, f, maxW, ctx = measurer()) {
+  ctx.font = textFont(f);
+  const out = [];
+  for (const para of String(s).split('\n')) {
+    let line = '';
+    const toks = para.match(/[A-Za-z0-9'’_\-.,!?;:%()]+ ?| |[\s\S]/gu) || [];
+    for (const t of toks) {
+      if (line && ctx.measureText(line + t).width > maxW) {
+        out.push(line.trimEnd()); line = '';
+        if (t === ' ') continue;
+      }
+      if (!line && ctx.measureText(t).width > maxW) { // 單一個字太寬（長網址）：逐字斷
+        for (const ch of t) { if (line && ctx.measureText(line + ch).width > maxW) { out.push(line); line = ''; } line += ch; }
+        continue;
+      }
+      line += t;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+/** 依內容算出方塊高度 */
+export function textHeight(st) {
+  const pad = textPad(st);
+  return textLines(st.s, st.f, Math.max(st.f, st.r[2] - st.r[0] - pad * 2)).length * st.f * TEXT_LH + pad * 2;
+}
+/** 介面字體是依字元分段載入的：畫字之前確認字形已載入，載入後通知重畫（事件 ts-font） */
+const fontAsked = new Set();
+function wantFont(st) {
+  const f = textFont(st.f);
+  try { if (!document.fonts || document.fonts.check(f, st.s)) return; } catch { return; }
+  const k = st.s;
+  if (fontAsked.has(k)) return;
+  fontAsked.add(k);
+  document.fonts.load(f, st.s).then(() => dispatchEvent(new Event('ts-font'))).catch(() => { /* ignore */ });
+}
+/** 匯出、縮圖前先等文字的字形載入 */
+export async function loadTextFonts(list) {
+  if (!document.fonts) return;
+  const txt = (list || []).filter((s) => s.t === 'text').map((s) => s.s).join('');
+  if (txt) await document.fonts.load(textFont(40), txt).catch(() => { /* ignore */ });
+}
+export function paintText(ctx, st, k = 1) {
+  const [x0, y0, x1, y1] = st.r, w = x1 - x0, h = y1 - y0, pad = textPad(st);
+  ctx.save();
+  if (st.b) {
+    const rad = Math.min(st.f * .3, w / 6, h / 6);
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, rad); else ctx.rect(x0, y0, w, h);
+    if (st.b === 'line') { ctx.lineWidth = Math.max(2, st.f * .06); ctx.strokeStyle = st.c; ctx.stroke(); }
+    else if (!k) { ctx.fillStyle = TEXT_BG[st.b] || TEXT_BG.y; ctx.fill(); } // 匯出：不畫陰影
+    else {
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.16)'; ctx.shadowBlur = st.f * .25 * k; ctx.shadowOffsetY = st.f * .06 * k;
+      ctx.fillStyle = TEXT_BG[st.b] || TEXT_BG.y; ctx.fill(); ctx.restore();
+    }
+  }
+  wantFont(st);
+  ctx.font = textFont(st.f); ctx.fillStyle = st.c; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const lh = st.f * TEXT_LH;
+  textLines(st.s, st.f, Math.max(st.f, w - pad * 2), ctx).forEach((l, i) => { if (l) ctx.fillText(l, x0 + pad, y0 + pad + lh * (i + .5)); });
+  ctx.restore();
 }
 
 // ---------- geometry ----------
@@ -35,7 +113,7 @@ export const inPoly = (x, y, poly) => { let c = false; for (let i = 0, j = poly.
 
 // ---------- stroke model ----------
 export function ptsOf(st) { const a = []; for (let i = 0; i < st.p.length; i += 3) a.push([st.p[i], st.p[i + 1], st.p[i + 2]]); return a; }
-export function bbox(st) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < st.p.length; i += 3) { const x = st.p[i], y = st.p[i + 1]; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; } const m = st.s; return [x0 - m, y0 - m, x1 + m, y1 + m]; }
+export function bbox(st) { if (st.t === 'text') return st.r.slice(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < st.p.length; i += 3) { const x = st.p[i], y = st.p[i + 1]; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; } const m = st.s; return [x0 - m, y0 - m, x1 + m, y1 + m]; }
 export const penOpts = (size, last) => ({ size, thinning: .32, smoothing: .6, streamline: .28, simulatePressure: false, last, start: { taper: 0, cap: true }, end: { taper: 0, cap: true } });
 /** perfect-freehand 外框 → SVG path 字串（畫面與匯出 PDF 共用，確保一模一樣） */
 export function outlineD(o) {
@@ -72,6 +150,9 @@ export function linePath(pts) {
   const l = pts[pts.length - 1]; p.lineTo(l[0], l[1]); return p;
 }
 export function geom(st) {
+  if (!st.path && st.t === 'text') {
+    const r = st.r; st.path = new Path2D(); st.path.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); st.fill = true; st.box = r.slice();
+  }
   if (!st.path) {
     const pts = ptsOf(st);
     st.fill = false;
@@ -83,7 +164,8 @@ export function geom(st) {
 }
 export function paint(ctx, st, liveMode) {
   geom(st);
-  if (st.t === 'hl') {
+  if (st.t === 'text') paintText(ctx, st, Math.abs(ctx.getTransform?.().a || 1));
+  else if (st.t === 'hl') {
     ctx.save(); ctx.globalAlpha *= .5; if (!liveMode) ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = st.c; ctx.lineWidth = st.s; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(st.path); ctx.restore();
   } else if (st.fill) { ctx.fillStyle = st.c; ctx.fill(st.path); }
@@ -95,10 +177,11 @@ export function paintLive(ctx, st, pts) {
   else paint(ctx, { t: st.t, c: st.c, s: st.s, p: [], path: linePath(pts), box: [0, 0, 0, 0] }, true);
 }
 /**
- * 依原型的順序畫一個圖層：先畫螢光筆（在下），再畫原子筆。
+ * 依原型的順序畫一個圖層：先畫文字方塊（最下面，可以在上面書寫），再畫螢光筆，最後原子筆。
  * @param {(s:any)=>boolean} [vis] 可見判斷（視窗裁切、移動中隱藏）
  */
 export function paintLayer(ctx, strokes, vis) {
+  for (const s of strokes) if (s.t === 'text' && (!vis || vis(s))) paint(ctx, s);
   for (const s of strokes) if (s.t === 'hl' && (!vis || vis(s))) paint(ctx, s);
-  for (const s of strokes) if (s.t !== 'hl' && (!vis || vis(s))) paint(ctx, s);
+  for (const s of strokes) if (s.t === 'pen' && (!vis || vis(s))) paint(ctx, s);
 }

@@ -3,7 +3,20 @@
 import * as db from '../lib/db.js';
 import * as store from '../lib/store.js';
 import { getPage, PT } from '../pdf/pdf.js';
-import { strokeVector } from '../ink/stroke.js';
+import { strokeVector, paintText, loadTextFonts } from '../ink/stroke.js';
+
+/** 文字方塊畫成高解析度 PNG（中文字型無法直接嵌進 PDF，用圖片最穩定） */
+async function textPng(st) {
+  const S = 3, r = st.r, w = r[2] - r[0], h = r[3] - r[1];
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.ceil(w * S)); c.height = Math.max(1, Math.ceil(h * S));
+  const x = c.getContext('2d');
+  x.scale(S, S); x.translate(-r[0], -r[1]);
+  paintText(x, st, 0);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+  c.width = c.height = 0;
+  return new Uint8Array(await blob.arrayBuffer());
+}
 
 const hex = (rgb, c) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(c || '');
@@ -77,10 +90,17 @@ export async function exportPdf(materialId, classId, progress) {
     if (r?.d) svg(r.d, { borderColor: hex(rgb, r.color), borderWidth: 1 });
     for (const ink of layers) {
       const strokes = (ink.get(p.id) || []).slice().sort((x, y) => x.z - y.z);
+      // 文字方塊在最下面（和畫面相同）；這個座標系的 y 是反的，圖片從 -y1 往上畫到 -y0
+      const texts = strokes.filter((st) => st.t === 'text');
+      if (texts.length) await loadTextFonts(texts);
+      for (const st of texts) {
+        const img = await out.embedPng(await textPng(st));
+        page.drawImage(img, { x: st.r[0], y: -st.r[3], width: st.r[2] - st.r[0], height: st.r[3] - st.r[1] });
+      }
       // 與畫面相同：先畫螢光筆（在下），再畫原子筆
       for (const pass of ['hl', 'pen']) {
         for (const st of strokes) {
-          if ((st.t === 'hl') !== (pass === 'hl')) continue;
+          if (st.t === 'text' || (st.t === 'hl') !== (pass === 'hl')) continue;
           const v = strokeVector(st);
           if (st.t === 'hl') {
             svg(v.stroke, { borderColor: hex(rgb, st.c), borderWidth: v.width, borderOpacity: .5, borderLineCap: LineCapStyle.Round, blendMode: BlendMode.Multiply });

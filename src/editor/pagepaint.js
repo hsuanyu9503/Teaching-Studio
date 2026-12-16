@@ -1,5 +1,5 @@
 // 頁面底圖（白紙、方格、橫線）與縮圖算繪。
-import { paintLayer } from '../ink/stroke.js';
+import { paintLayer, loadTextFonts } from '../ink/stroke.js';
 import { renderPdf, freeCanvas } from '../pdf/pdf.js';
 import { loadInk, saveMaterial, LAYER_TEMPLATE } from '../lib/store.js';
 
@@ -48,7 +48,7 @@ export async function renderThumb(pg, strokes, width) {
   x.setTransform(s, 0, 0, s, 0, 0);
   paintRuling(x, pg);
   if (pdfImg) { const r = pdfImg.rect; x.drawImage(pdfImg.canvas, r[0], r[1], r[2] - r[0], r[3] - r[1]); }
-  if (strokes?.length) paintLayer(x, strokes);
+  if (strokes?.length) { await loadTextFonts(strokes); paintLayer(x, strokes); }
   const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
   freeCanvas(c);
   return blob;
