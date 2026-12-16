@@ -1,9 +1,11 @@
 // 投影端（#projector）：在教室電腦打開，全螢幕顯示老師 iPad 目前的頁面與筆跡，沒有任何工具列。
+// 例外：老師在 iPad 拉出「學生書寫區」時，學生可以在這個範圍裡用觸控螢幕書寫（只有幾種顏色的筆和只擦學生筆跡的橡皮擦）。
 // 頁面與筆畫從 Firebase 即時收到；PDF 從老師的 Google 雲端硬碟讀（第一次下載後存在這台電腦）。
 import * as fb from '../live/fb.js';
 import * as auth from '../sync/auth.js';
 import { fetchFile } from '../sync/sync.js';
-import { paintLayer, paintLive } from '../ink/stroke.js';
+import { paintLayer, paintLive, SIZES, ptSeg, segSeg } from '../ink/stroke.js';
+import { uid, nextZ } from '../lib/ids.js';
 import { paintRuling } from '../editor/pagepaint.js';
 import { fmt } from '../tools/tools.js';
 import { embedUrl } from '../editor/notes.js';
@@ -22,6 +24,7 @@ export async function openProjector(root) {
     <div id="pj-show" hidden></div>
     <div id="pj-act" hidden>點一下這個畫面，之後打開的影片才能自動播放（有聲音）</div>
     <div id="pj-web" hidden><button id="pj-unmute" hidden>🔇 影片目前靜音，點一下開啟聲音</button><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <div id="pj-stu" hidden role="toolbar" aria-label="學生書寫工具"></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -100,7 +103,7 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
     showMessage();
   }
 
@@ -241,6 +244,7 @@ export async function openProjector(root) {
     W = innerWidth; H = innerHeight;
     for (const c of [baseC, inkC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
     baseDirty = inkDirty = true;
+    if (tree) placeStu();
   }
   function fitOf(pg) {
     const r = tree.view && tree.view.length === 4 ? tree.view : [0, 0, pg.w, pg.h];
@@ -318,10 +322,15 @@ export async function openProjector(root) {
     setT(c, fitOf(pg));
     c.save(); c.beginPath(); c.rect(0, 0, pg.w, pg.h); c.clip();
     paintLayer(c, arr(pg.b));
-    paintLayer(c, arr(pg.s));
+    paintLayer(c, erased.size ? arr(pg.s).filter((s) => !erased.has(s.id)) : arr(pg.s));
+    // 學生剛寫完、iPad 還沒收進去的筆畫
+    const mine = [...local.values()].filter((s) => s.pid === pg.id && !pg.s?.[s.id]);
+    if (mine.length) paintLayer(c, mine);
     const l = tree.live;
     if (l?.p?.length) { const pts = []; for (let i = 0; i + 2 < l.p.length; i += 3) pts.push([l.p[i], l.p[i + 1], l.p[i + 2]]); paintLive(c, l, pts); }
+    for (const a of stuAct.values()) if (a.st && a.pts.length) paintLive(c, a.st, a.pts);
     drawMasks(c, pg);
+    drawArea(c, pg);
     c.restore();
   }
   // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
@@ -382,6 +391,114 @@ export async function openProjector(root) {
     requestAnimationFrame(frame);
   }
 
+  // ---------- 學生書寫區 ----------
+  // 範圍由老師 iPad 決定（tree.area）。學生寫完一筆就寫到 stu/add/<id>，iPad 收進本班的上課紀錄後刪掉這筆，
+  // 再隨著頁面筆畫（page.s）送回來；在那之前先用 local 顯示。橡皮擦只擦學生寫的（by:'s'），寫到 stu/del/<id>。
+  const STU_COLORS = [['#1a1a1a', '黑'], ['#1f4fd1', '藍'], ['#d62828', '紅'], ['#1b8a3a', '綠']];
+  const STU_SIZE = SIZES.pen[1], STU_ERASE = 16;
+  const stu = { c: 0, eraser: false };
+  const local = new Map(); // id -> 學生筆畫（已送出、page.s 還沒有）
+  const erased = new Set(); // 擦掉、等 iPad 確認的 id
+  const stuAct = new Map(); // pointerId -> {st, pts} | {erase, last}
+  let stuW = null;
+  const stuWrite = (map) => (stuW ||= fb.createWriter()).update(map);
+  const areaOf = () => {
+    const a = tree?.on && tree.area, pg = tree?.on && tree.page;
+    return a && pg && a.pid === pg.id && Array.isArray(a.r) && a.r.length === 4 ? a.r : null;
+  };
+  const toW = (x, y) => { const v = fitOf(tree.page); return [(x - v.x) / v.k, (y - v.y) / v.k]; };
+  const inR = (r, w) => w[0] >= r[0] && w[0] <= r[2] && w[1] >= r[1] && w[1] <= r[3];
+  const clampR = (r, w) => [Math.max(r[0], Math.min(r[2], w[0])), Math.max(r[1], Math.min(r[3], w[1]))];
+  function drawArea(c, pg) {
+    const r = areaOf(); if (!r) return;
+    const k = fitOf(pg).k;
+    c.save();
+    c.beginPath(); if (c.roundRect) c.roundRect(r[0], r[1], r[2] - r[0], r[3] - r[1], 10 / k); else c.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    c.fillStyle = 'rgba(27,138,58,.05)'; c.fill();
+    c.setLineDash([12 / k, 8 / k]); c.lineWidth = 3 / k; c.strokeStyle = '#1b8a3a'; c.stroke();
+    c.restore();
+  }
+  /** 每次收到資料：整理暫存、更新工具列 */
+  function stuSync() {
+    const s = tree?.page?.s || {};
+    for (const id of [...local.keys()]) if (s[id]) local.delete(id);
+    for (const id of [...erased]) if (!s[id]) erased.delete(id);
+    if (!areaOf()) stuAct.clear();
+    placeStu();
+  }
+  function renderStu() {
+    $('pj-stu').innerHTML = STU_COLORS.map(([c, n], i) => `<button data-c="${i}" class="${!stu.eraser && stu.c === i ? 'on' : ''}" aria-label="${n}色筆"><i style="background:${c}"></i></button>`).join('')
+      + `<button data-e class="${stu.eraser ? 'on' : ''}" aria-label="橡皮擦"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 20h11"/><path d="M4.6 14.6l9.2-9.2a2 2 0 012.8 0l3 3a2 2 0 010 2.8L11 19.8a1 1 0 01-.7.2H7.6a1 1 0 01-.7-.3l-2.3-2.3a2 2 0 010-2.8z"/><path d="M9 10.2l5 5"/></svg></button>`;
+  }
+  function placeStu() {
+    const el = $('pj-stu'), r = areaOf();
+    if (!r || tree?.link) { el.hidden = true; return; }
+    if (el.hidden) { el.hidden = false; renderStu(); }
+    const v = fitOf(tree.page);
+    const x0 = r[0] * v.k + v.x, y0 = r[1] * v.k + v.y, y1 = r[3] * v.k + v.y;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(W - w - 8, x0)) + 'px';
+    el.style.top = (y1 + h + 14 < H ? y1 + 10 : y0 - h - 10 > 0 ? y0 - h - 10 : y1 - h - 8) + 'px';
+  }
+  $('pj-stu').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c != null) { stu.c = +b.dataset.c; stu.eraser = false; } else stu.eraser = true;
+    renderStu();
+  });
+  function stuErase(a, b) {
+    const pg = tree.page, cand = [];
+    for (const s of Object.values(pg.s || {})) if (s?.by === 's' && !erased.has(s.id)) cand.push(s);
+    for (const s of local.values()) if (s.pid === pg.id) cand.push(s);
+    let hit = false;
+    for (const st of cand) {
+      const p = st.p || [], n = p.length / 3, rr = STU_ERASE + st.s / 2;
+      let h = n === 1 && ptSeg(p[0], p[1], a[0], a[1], b[0], b[1]) <= rr;
+      for (let i = 0; i < n - 1 && !h; i++) h = segSeg([p[i * 3], p[i * 3 + 1]], [p[i * 3 + 3], p[i * 3 + 4]], a, b) <= rr;
+      if (!h) continue;
+      hit = true;
+      if (local.has(st.id)) { local.delete(st.id); stuWrite({ [`stu/add/${st.id}`]: null }); }
+      else { erased.add(st.id); stuWrite({ [`stu/del/${st.id}`]: pg.id }); }
+    }
+    if (hit) inkDirty = true;
+  }
+  const pressure = (e) => (e.pointerType === 'pen' && e.pressure ? e.pressure : .5);
+  function stuDown(e) {
+    const r = areaOf();
+    if (!r || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('#pj-stu,#pj-corner,#pj-web,#pj-msg,#pj-note')) return;
+    const w = toW(e.clientX, e.clientY);
+    if (!inR(r, w)) return;
+    e.preventDefault();
+    try { root.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (stu.eraser) { stuAct.set(e.pointerId, { erase: true, last: w }); stuErase(w, w); }
+    else stuAct.set(e.pointerId, { st: { t: 'pen', c: STU_COLORS[stu.c][0], s: STU_SIZE }, pts: [[+w[0].toFixed(2), +w[1].toFixed(2), pressure(e)]] });
+    inkDirty = true;
+  }
+  function stuMove(e) {
+    const a = stuAct.get(e.pointerId), r = areaOf(); if (!a || !r) return;
+    const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    for (const ev of (list.length ? list : [e])) {
+      const w = clampR(r, toW(ev.clientX, ev.clientY));
+      if (a.erase) { stuErase(a.last, w); a.last = w; continue; }
+      const l = a.pts[a.pts.length - 1];
+      if (l && Math.abs(l[0] - w[0]) < .05 && Math.abs(l[1] - w[1]) < .05) continue;
+      a.pts.push([+w[0].toFixed(2), +w[1].toFixed(2), pressure(ev)]);
+    }
+    inkDirty = true;
+  }
+  function stuUp(e) {
+    const a = stuAct.get(e.pointerId); if (!a) return;
+    stuAct.delete(e.pointerId); inkDirty = true;
+    if (a.erase || !a.pts.length || !areaOf()) return;
+    const p = []; for (const q of a.pts) p.push(q[0], q[1], q[2]);
+    const st = { id: uid(), z: nextZ(), t: 'pen', c: a.st.c, s: a.st.s, p, by: 's', pid: tree.page.id };
+    local.set(st.id, st);
+    stuWrite({ [`stu/add/${st.id}`]: st });
+  }
+  root.addEventListener('pointerdown', stuDown);
+  root.addEventListener('pointermove', stuMove);
+  root.addEventListener('pointerup', stuUp);
+  root.addEventListener('pointercancel', stuUp);
+
   // ---------- 全螢幕、游標、螢幕保持開啟 ----------
   let wake = null;
   async function requestWake() { try { wake = await navigator.wakeLock?.request('screen'); } catch { /* 不支援 */ } }
@@ -405,7 +522,7 @@ export async function openProjector(root) {
 
   return function close() {
     closed = true;
-    conn?.close();
+    conn?.close(); stuW?.stop();
     clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
