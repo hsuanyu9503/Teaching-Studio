@@ -38,6 +38,17 @@ export function promptDialog({ title, body = '', value = '', ok = '確定', plac
   });
 }
 
+/** 多行文字（例如貼上學生名單） @returns {Promise<string|null>} */
+export function textareaDialog({ title, body = '', value = '', ok = '儲存', placeholder = '' }) {
+  return open(`<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}<form><textarea class="dlg-ta" rows="10" placeholder="${esc(placeholder)}">${esc(value)}</textarea>
+    <div class="dlg-act"><button type="button" class="btn" data-x>取消</button><button class="btn btn-main">${esc(ok)}</button></div></form>`,
+  (w, close) => {
+    w.querySelector('[data-x]').onclick = () => close(null);
+    w.querySelector('form').onsubmit = (e) => { e.preventDefault(); close(w.querySelector('textarea').value); };
+    w.querySelector('textarea').focus();
+  });
+}
+
 /** 動作清單（例如教材卡片的選單） @returns {Promise<string|null>} */
 export function menuDialog({ title, items }) {
   return open(`<h2>${esc(title)}</h2><div class="dlg-menu">${items.map((it) => `<button class="btn ${it.danger ? 'btn-danger' : ''}" data-v="${esc(it.v)}">${esc(it.label)}</button>`).join('')}

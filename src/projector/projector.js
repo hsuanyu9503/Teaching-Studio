@@ -5,6 +5,7 @@ import * as auth from '../sync/auth.js';
 import { fetchFile } from '../sync/sync.js';
 import { paintLayer, paintLive } from '../ink/stroke.js';
 import { paintRuling } from '../editor/pagepaint.js';
+import { fmt } from '../tools/tools.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -15,6 +16,8 @@ export async function openProjector(root) {
     <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
     <div id="pj-msg" hidden></div>
     <div id="pj-note" hidden></div>
+    <div id="pj-timer" hidden></div>
+    <div id="pj-show" hidden></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -93,8 +96,57 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); }, dot);
     showMessage();
+  }
+
+  // ---------- 課堂工具：計時器、抽籤、分組 ----------
+  let timerBase = null, timerKey = '', timerT = 0, showId = null, spinT = 0;
+  function showTool() {
+    const t = (tree?.on && tree.tool) || {};
+    // 計時器：收到時記下本機時間，之後在本機往下數（不受兩台裝置時鐘不同影響）
+    const tm = t.timer || null;
+    const key = tm ? JSON.stringify(tm) : '';
+    if (key !== timerKey) { timerKey = key; timerBase = tm ? { ...tm, at: performance.now() } : null; }
+    const te = $('pj-timer');
+    te.hidden = !timerBase;
+    clearInterval(timerT);
+    if (timerBase) { drawTimer(); if (timerBase.run) timerT = setInterval(drawTimer, 200); }
+    // 抽籤／分組結果
+    const sh = t.show || null;
+    const se = $('pj-show');
+    if (!sh) { se.hidden = true; showId = null; clearTimeout(spinT); return; }
+    if (sh.id === showId) return;
+    showId = sh.id; clearTimeout(spinT); se.hidden = false;
+    if (sh.k === 'pick') {
+      se.className = 'pj-pick';
+      se.innerHTML = '<div class="pj-card"><div class="pj-who"></div></div>';
+      const who = se.querySelector('.pj-who');
+      const pool = Array.isArray(sh.pool) && sh.pool.length ? sh.pool : [sh.who];
+      // 名字快速跳動、慢慢停下來，最後停在抽到的人
+      let i = 0, delay = 50, t0 = performance.now();
+      const step = () => {
+        if (showId !== sh.id) return;
+        if (performance.now() - t0 > 1700) { who.textContent = sh.who; who.parentElement.classList.add('pop'); return; }
+        who.textContent = pool[i++ % pool.length]; delay *= 1.12; spinT = setTimeout(step, delay);
+      };
+      step();
+    } else if (sh.k === 'groups') {
+      se.className = 'pj-groups';
+      const gs = Array.isArray(sh.groups) ? sh.groups : [];
+      se.innerHTML = `<div class="pj-grid" style="--cols:${Math.min(gs.length, gs.length > 6 ? 4 : 3)}">${gs.map((g, i) => `<div class="pj-g"><b>第 ${i + 1} 組</b><span>${(g || []).map(esc).join('<br>')}</span></div>`).join('')}</div>`;
+    }
+  }
+  function drawTimer() {
+    const b = timerBase; if (!b) return;
+    const d = b.run ? performance.now() - b.at : 0;
+    const ms = Math.max(0, b.ms - d);
+    const te = $('pj-timer');
+    const done = b.done || (b.run && ms <= 0);
+    te.textContent = done ? '時間到' : fmt(ms);
+    te.classList.toggle('done', done);
+    te.classList.toggle('soon', !done && ms <= 10000);
+    te.classList.toggle('paused', !b.run && !done);
   }
 
   // ---------- 版面 ----------
@@ -266,7 +318,7 @@ export async function openProjector(root) {
   return function close() {
     closed = true;
     conn?.close();
-    clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT);
+    clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
     removeEventListener('resize', resize);

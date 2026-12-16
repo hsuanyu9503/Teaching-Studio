@@ -13,6 +13,7 @@ import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
 import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
+import * as tools from '../tools/tools.js';
 
 const PREF_KEY = 'ts-prefs-v1';
 
@@ -59,6 +60,7 @@ const TEMPLATE = `
 </div>
 <div id="selbar"><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
+<button id="b-tools" aria-label="課堂工具：計時、抽籤、分組" title="課堂工具"></button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
   <button data-ring="color" aria-label="顏色"><b class="ring-color"></b></button>
@@ -378,13 +380,33 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const [vx0, vy0] = [(0 - v.x) / v.k, (0 - v.y) / v.k], [vx1, vy1] = [(W - v.x) / v.k, (H - v.y) / v.k];
     const inView = (s) => { geom(s); const b = s.box; return b[2] >= vx0 && b[0] <= vx1 && b[3] >= vy0 && b[1] <= vy1; };
     const vis = isCur ? (s) => !hidden.has(s.id) && inView(s) : null;
+    const priv = act === 'priv';
+    // 切到老師專用時，一般筆跡變淡，老師專用的看得清楚
+    c.save(); if (priv) c.globalAlpha = .4;
     if (base?.length) paintLayer(c, base, isCur ? inView : null); // 範本（唯讀）在下
     const pub = inkMap.get(pg.id);
     if (pub?.length) paintLayer(c, pub, vis);
-    // 老師專用筆跡：平常半透明（提醒投影看不到），切到老師專用時才完整顯示
+    c.restore();
+    // 老師專用筆跡：外圍一圈紫色光暈；平常很淡（提醒投影看不到），切到老師專用時完整顯示
     const bp = basePriv?.get(pg.id), pv = privMap.get(pg.id);
-    if (bp?.length || pv?.length) {
-      c.save(); if (act !== 'priv') c.globalAlpha = .45;
+    const np = (bp?.length || 0) + (pv?.length || 0);
+    if (np) {
+      // 紫色光暈：沿著筆畫外圍畫一圈半透明紫色（不用模糊，iPad 上也不吃效能）
+      const halo = (arr, f) => {
+        for (const st of arr) {
+          if (f && !f(st)) continue;
+          geom(st);
+          c.lineWidth = (st.fill ? 0 : st.s) + 9 / v.k;
+          c.stroke(st.path);
+        }
+      };
+      c.save();
+      c.strokeStyle = priv ? 'rgba(123,44,191,.16)' : 'rgba(123,44,191,.3)'; c.lineCap = 'round'; c.lineJoin = 'round';
+      if (bp?.length) halo(bp, isCur ? inView : null);
+      if (pv?.length) halo(pv, vis);
+      c.restore();
+      c.save();
+      if (!priv) c.globalAlpha = .3;
       if (bp?.length) paintLayer(c, bp, isCur ? inView : null);
       if (pv?.length) paintLayer(c, pv, vis);
       c.restore();
@@ -1072,6 +1094,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function castUi() { $('b-cast').classList.toggle('casting', !!caster && !castErr); $('b-cast').classList.toggle('cast-err', !!caster && castErr); }
   function startCast() {
     caster = cast.start(); castUi(); liveDirty = true;
+    caster.tool(tools.castState());
     cloud.schedule(300); // 投影端要從雲端硬碟讀 PDF：確保已上傳
     toast('投影中。在教室電腦打開 Teaching Studio 網址後面加上 #projector', 5000);
   }
@@ -1094,7 +1117,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     // 需要 Google 登入時，必須在點擊當下（不能先 await）開登入視窗
     connectCast(!auth.token());
   };
-  if (cast.wanted() && fb.configured() && fb.signedIn()) caster = cast.start();
+  if (cast.wanted() && fb.configured() && fb.signedIn()) { caster = cast.start(); caster.tool(tools.castState()); }
+  // ---------- 課堂工具 ----------
+  const toolPanel = tools.mount(root, $('b-tools'), { classId: cls?.id || null });
+  const offTools = tools.onChange((st) => caster?.tool(st));
   $('o-export').onclick = async () => {
     closePanel(); clearSel();
     toast('正在匯出 PDF…', 0);
@@ -1307,6 +1333,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     bases.clear();
     cancelRender(tileJob); if (tile) freeCanvas(tile.canvas);
     sidebar.destroy();
+    offTools(); toolPanel.destroy();
     clearThumbCache();
     freeCanvas(scene); freeCanvas(live);
     root.innerHTML = '';

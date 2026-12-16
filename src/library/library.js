@@ -1,4 +1,5 @@
 // 教材庫：列出備課檔、匯入 PDF、新增空白筆記、重新命名、刪除。
+import { editRoster } from '../tools/tools.js';
 import * as store from '../lib/store.js';
 import { makeCover } from '../editor/pagepaint.js';
 import { confirmDialog, promptDialog, menuDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
@@ -226,7 +227,8 @@ export async function openLibrary(root, hooks) {
       return;
     }
     const c = classes.find((x) => x.id === v);
-    const a = await menuDialog({ title: c.name, items: [{ v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除班級', danger: true }] });
+    const a = await menuDialog({ title: c.name, items: [{ v: 'roster', label: `學生名單（${(c.roster || []).length} 人）` }, { v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除班級', danger: true }] });
+    if (a === 'roster') { await editRoster(c); return; }
     if (a === 'rename') {
       const name = await promptDialog({ title: '班級名稱', value: c.name });
       if (name) await store.renameClass(c.id, name);
