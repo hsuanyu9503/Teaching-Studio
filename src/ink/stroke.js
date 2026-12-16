@@ -21,7 +21,9 @@ export function mk(t, c, s, p, z, id) {
 }
 export function toData(st) {
   if (st.t === 'text') return { id: st.id, z: st.z, t: 'text', r: st.r, s: st.s, c: st.c, f: st.f, b: st.b || '' };
-  return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p: st.p };
+  const o = { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p: st.p };
+  if (st.by) o.by = st.by; // 'by:s' = 學生在投影端寫的
+  return o;
 }
 
 // ---------- 文字方塊 ----------
