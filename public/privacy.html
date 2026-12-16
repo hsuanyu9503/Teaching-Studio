@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隱私權政策 Privacy Policy – Teaching Studio</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  body{margin:0;background:#f4f3f0;color:#1f2326;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
+  main{max-width:760px;margin:0 auto;padding:40px 22px 80px}
+  h1{font-size:28px;margin:0 0 4px}
+  h2{font-size:20px;margin:36px 0 8px}
+  h3{font-size:17px;margin:22px 0 4px}
+  .meta{color:#6b7175;font-size:14px}
+  hr{border:0;border-top:1px solid #d6d3cc;margin:48px 0}
+  a{color:#1f4fd1}
+  code{font-size:14px;background:#e9e7e2;padding:1px 5px;border-radius:4px}
+  nav{margin-bottom:28px}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="./">← 回到 Teaching Studio</a></nav>
+
+<h1>Teaching Studio 隱私權政策</h1>
+<p class="meta">最後更新：2026 年 12 月 16 日 · <a href="#en">English version below</a></p>
+
+<p>Teaching Studio 是給老師使用的網頁電子白板：匯入 PDF 教材、在 iPad 上用 Apple Pencil 書寫，並可投影到教室電腦。本政策說明 Teaching Studio 會存取哪些資料、存放在哪裡、以及如何刪除。</p>
+
+<h2>我們存取的資料</h2>
+<h3>1. 你建立的教材（存在你的裝置）</h3>
+<p>你匯入的 PDF、圖片、筆跡、文字方塊、備註、班級與學生名單，都存在你裝置瀏覽器的本機資料庫（IndexedDB）。這些資料不會傳到 Teaching Studio 的伺服器——Teaching Studio 沒有自己的伺服器。</p>
+
+<h3>2. Google 雲端硬碟（選用）</h3>
+<p>你按「連接雲端」時，Teaching Studio 會請求 Google 雲端硬碟的 <code>drive.appdata</code> 權限，只用來把上述教材備份、同步到你雲端硬碟裡的「應用程式資料」隱藏資料夾。Teaching Studio <b>看不到也不會讀取</b>你雲端硬碟裡的其他檔案。同時取得你的 Google 帳號 email，只用來在畫面上顯示目前連接的是哪個帳號。</p>
+
+<h3>3. 投影（選用，Google Firebase）</h3>
+<p>使用投影功能時，你的 Google 帳號會登入本專案的 Firebase，目前投影頁面的內容（頁面資訊、筆跡、遮罩、課堂工具的狀態、學生書寫區的筆跡、你從備註打開的網址）會即時寫到 Firebase Realtime Database 中只屬於你帳號的位置，讓教室電腦顯示。資料庫規則限定只有同一個帳號能讀寫。停止投影時，這些內容會被清除，只保留最後一次投影的少量狀態，下次投影會被覆蓋。PDF 檔案本身不會經過 Firebase。</p>
+<p>請注意：本網站的維運者是 Firebase 專案的管理者，技術上可以在 Firebase 後台看到投影中的資料與登入的 email。維運者不會主動查看、使用或分享這些資料，除非為了排除你回報的問題。</p>
+
+<h2>我們如何使用資料</h2>
+<ul>
+  <li>只用來提供 Teaching Studio 本身的功能：書寫、同步、備份、投影。</li>
+  <li>不做廣告、不做分析追蹤、不販售或分享給第三方。</li>
+  <li>不用 Google 使用者資料訓練任何 AI 或機器學習模型。</li>
+</ul>
+<p>Teaching Studio 使用從 Google API 取得的資料時，遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>，包括其中的「有限使用」（Limited Use）規定。</p>
+
+<h2>刪除資料</h2>
+<ul>
+  <li><b>本機資料</b>：在教材庫刪除教材，或在瀏覽器設定清除這個網站的資料。</li>
+  <li><b>雲端硬碟資料</b>：Google 雲端硬碟網頁版 → 設定 →「管理應用程式」→ Teaching Studio →「刪除隱藏的應用程式資料」。也可以到 <a href="https://myaccount.google.com/permissions">Google 帳戶的第三方存取權</a> 移除 Teaching Studio 的權限。</li>
+  <li><b>投影資料</b>：在 iPad 按「停止投影」會清除投影內容；如需完全刪除你帳號在 Firebase 的資料，請透過下方方式聯絡。</li>
+</ul>
+
+<h2>兒童與學生</h2>
+<p>Teaching Studio 由老師使用。學生在投影端觸控螢幕上書寫時不需要登入，也不會蒐集學生的個人資料；學生名單只存在老師自己的裝置與雲端硬碟。</p>
+
+<h2>聯絡我們</h2>
+<p>有任何問題或刪除請求，請在 <a href="https://github.com/hsuanyu9503/Teaching-Studio/issues">GitHub 專案頁面</a> 提出。本政策若有修改，會更新在這個頁面。</p>
+
+<hr>
+
+<h1 id="en">Teaching Studio Privacy Policy</h1>
+<p class="meta">Last updated: December 16, 2026</p>
+
+<p>Teaching Studio is a web whiteboard for teachers: import PDF materials, write on an iPad with Apple Pencil, and project to a classroom computer. This policy explains what data Teaching Studio accesses, where it is stored, and how to delete it.</p>
+
+<h2>Data we access</h2>
+<h3>1. Your materials (stored on your device)</h3>
+<p>PDFs, images, ink, text boxes, notes, classes and student lists you create are stored in your browser's local database (IndexedDB) on your device. Teaching Studio has no server of its own and does not upload this data to one.</p>
+
+<h3>2. Google Drive (optional)</h3>
+<p>When you choose "連接雲端" (connect cloud), Teaching Studio requests the Google Drive <code>drive.appdata</code> scope, used only to back up and sync your materials to the hidden application data folder in your own Google Drive. Teaching Studio <b>cannot see and does not read</b> any other files in your Drive. Your Google account email is read only to show which account is connected.</p>
+
+<h3>3. Projection (optional, Google Firebase)</h3>
+<p>When you project, your Google account signs in to this project's Firebase, and the content of the page being projected (page info, ink, masks, classroom-tool state, student-area ink, and any link you open from your notes) is written in real time to a location in Firebase Realtime Database that only your account can read and write, so the classroom computer can display it. When you stop projecting this content is cleared, apart from a small amount of state that is overwritten the next time you project. PDF files are never sent through Firebase.</p>
+<p>Note: the operator of this site administers the Firebase project and can technically see projection data and signed-in emails in the Firebase console. The operator does not view, use or share this data except to troubleshoot a problem you report.</p>
+
+<h2>How we use data</h2>
+<ul>
+  <li>Only to provide Teaching Studio's own features: writing, sync, backup and projection.</li>
+  <li>No advertising, no analytics tracking, and no selling or sharing with third parties.</li>
+  <li>Google user data is not used to train any AI or machine-learning models.</li>
+</ul>
+<p>Teaching Studio's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Deleting your data</h2>
+<ul>
+  <li><b>Local data</b>: delete materials in the library, or clear this site's data in your browser settings.</li>
+  <li><b>Google Drive data</b>: Google Drive on the web → Settings → Manage apps → Teaching Studio → Delete hidden app data. You can also remove Teaching Studio's access at <a href="https://myaccount.google.com/permissions">your Google Account's third-party access page</a>.</li>
+  <li><b>Projection data</b>: stopping projection on the iPad clears it. To have all data for your account removed from Firebase, contact us as below.</li>
+</ul>
+
+<h2>Children and students</h2>
+<p>Teaching Studio is used by teachers. Students writing on the classroom touch screen do not sign in, and no personal data is collected from students; student lists are stored only on the teacher's own device and Google Drive.</p>
+
+<h2>Contact</h2>
+<p>For questions or deletion requests, please open an issue on the <a href="https://github.com/hsuanyu9503/Teaching-Studio/issues">GitHub project page</a>. Changes to this policy will be posted on this page.</p>
+</main>
+</body>
+</html>
