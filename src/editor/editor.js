@@ -14,6 +14,8 @@ import * as auth from '../sync/auth.js';
 import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
 import * as tools from '../tools/tools.js';
+import { createNotes } from './notes.js';
+import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const PREF_KEY = 'ts-prefs-v1';
 
@@ -48,8 +50,6 @@ const TEMPLATE = `
   <div id="thumbs" role="list"></div>
   <div id="side-act">
     <button id="p-add" title="在這頁後面插入空白頁" aria-label="插入空白頁">${ICONS.addPage}</button>
-    <button id="p-up" title="往前移" aria-label="頁面往前移">${ICONS.up}</button>
-    <button id="p-down" title="往後移" aria-label="頁面往後移">${ICONS.down}</button>
     <button id="p-del" title="刪除這頁" aria-label="刪除頁面">${ICONS.trash}</button>
   </div>
 </aside>
@@ -60,6 +60,8 @@ const TEMPLATE = `
 </div>
 <div id="selbar"><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
+<button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
+<div id="link-live" hidden><span></span><button id="link-play" hidden>暫停</button><button id="link-close">關閉，回到白板</button></div>
 <button id="b-tools" aria-label="課堂工具：計時、抽籤、分組" title="課堂工具"></button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
@@ -77,6 +79,7 @@ const TEMPLATE = `
   <div class="row"><label for="o-pencil">只用 Apple Pencil 書寫<small>開啟時手指只負責拖動、縮放與翻頁，手掌碰到螢幕也不會畫出線</small></label><input type="checkbox" id="o-pencil"></div>
   <div class="row"><label for="o-ring">筆尖停住叫出工具轉盤<small>Pencil 點在畫面上不動約半秒，筆尖旁會出現工具轉盤；往要的工具滑過去放開，或放開後再點選</small></label><input type="checkbox" id="o-ring"></div>
   <div class="row"><span>轉盤出現在筆尖的<small>右手寫字放左邊，才不會被手擋住</small></span><div class="seg" id="o-hand"><button data-v="right">左側</button><button data-v="left">右側</button></div></div>
+  <div class="row"><span>外觀<small>紙面一律是白色，深色只改變周圍的介面</small></span><div class="seg" id="o-theme">${THEME_OPTS.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('')}</div></div>
   <div class="row" id="o-bg-row"><span>這一頁的背景</span><div class="seg" id="o-bg"><button data-v="blank">空白</button><button data-v="grid">方格</button><button data-v="lines">橫線</button></div></div>
   <div class="row"><span id="stats"></span><button class="danger" id="o-clear">清除此頁筆跡</button></div>
   <div class="row"><span>匯出<small id="o-export-hint">整份教材含筆跡匯出成 PDF，可存到「檔案」或傳給學生</small></span><button id="o-export">匯出 PDF</button></div>
@@ -109,11 +112,14 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   // 遮罩：備課時建立（範本），上課時只能掀開／蓋回，掀開狀態各班分開存在 lesson.open
   const MASK = store.MASK_LAYER;
   const maskMap = await store.loadInk(m.id, MASK);
-  for (const mp of [inkMap, baseInk, privMap, basePriv, maskMap]) if (mp) for (const arr of mp.values()) for (const s of arr) seeZ(s.z);
+  // 備註：跟著範本（上課時也可以改，所有班共用）
+  const NOTE = store.NOTE_LAYER;
+  const noteMap = await store.loadInk(m.id, NOTE);
+  for (const mp of [inkMap, baseInk, privMap, basePriv, maskMap, noteMap]) if (mp) for (const arr of mp.values()) for (const s of arr) seeZ(s.z);
   /** 圖層 id → 這份教材在記憶體裡的 Map<pageId, 紀錄[]> */
-  const layerMaps = new Map([[LAYER, inkMap], [PRIV, privMap], [MASK, maskMap]]);
+  const layerMaps = new Map([[LAYER, inkMap], [PRIV, privMap], [MASK, maskMap], [NOTE, noteMap]]);
   if (lesson) { layerMaps.set(store.LAYER_TEMPLATE, baseInk); layerMaps.set(store.privLayer(null), basePriv); }
-  const LID = { ink: LAYER, priv: PRIV, mask: MASK }; // 操作用的簡稱 → 圖層 id
+  const LID = { ink: LAYER, priv: PRIV, mask: MASK, note: NOTE }; // 操作用的簡稱 → 圖層 id
   const prepOpen = new Set(); // 備課時預覽掀開的遮罩（不存檔）
   let prepHint = false;
   const owner = lesson || m; // 存放頁面清單／上次頁面的紀錄
@@ -203,7 +209,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         for (const k of keys) {
           const [lid, pid] = k.split('\n');
           if (!pages.some((p) => p.id === pid)) continue;
-          await store.saveInk(m.id, lid, pid, (layerMaps.get(lid).get(pid) || []).map(lid === MASK ? store.maskData : toData));
+          await store.saveInk(m.id, lid, pid, (layerMaps.get(lid).get(pid) || []).map(lid === MASK ? store.maskData : lid === NOTE ? store.noteData : toData));
         }
         if (coverDirty) m.cover = null;
         if (lesson) { await store.saveLesson(lesson); if (md || coverDirty) await store.saveMaterial(m); }
@@ -430,7 +436,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (!k.l) return;
     const w = r[2] - r[0], h = r[3] - r[1];
     const fs = Math.min(h * .5, Math.max(12 / k2, Math.min(26 / k2, w / Math.max(2, k.l.length) * 1.4)));
-    c.font = `600 ${fs}px -apple-system, "PingFang TC", "Noto Sans TC", sans-serif`;
+    c.font = `600 ${fs}px Iansui, "PingFang TC", "Noto Sans TC", sans-serif`;
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.lineWidth = fs * .22; c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineJoin = 'round';
     const x = (r[0] + r[2]) / 2, y = (r[1] + r[3]) / 2;
@@ -620,6 +626,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ensureBase(page); preloadNeighbors();
     owner.lastPageId = page.id; saveMeta(false);
     sidebar.setCurrent(page.id);
+    notes.pageChanged();
     ui();
   }
   /** 帶動畫翻頁：dir = 1 下一頁、-1 上一頁 */
@@ -1014,8 +1021,6 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     $('pg-prev').disabled = pageIdx === 0;
     $('pg-next').disabled = pageIdx >= pages.length - 1;
     $('b-side').classList.toggle('on', !side.hidden);
-    $('p-up').disabled = !!lesson || pageIdx === 0;
-    $('p-down').disabled = !!lesson || pageIdx >= pages.length - 1;
     $('p-del').disabled = lesson ? !isLessonPage(page) : m.pages.length <= 1;
     $('p-add').title = lesson ? '插入只屬於本班的空白頁' : '在這頁後面插入空白頁';
     if ($('panel').classList.contains('open')) {
@@ -1032,6 +1037,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       $('o-pencil').checked = prefs.pencilOnly;
       $('o-ring').checked = prefs.ring;
       root.querySelectorAll('#o-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === prefs.hand));
+      root.querySelectorAll('#o-theme button').forEach((b) => b.classList.toggle('on', b.dataset.v === getTheme()));
     }
   }
   on(vary, 'click', (e) => {
@@ -1061,6 +1067,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   $('more').onclick = () => { panel.classList.toggle('open'); ui(); };
   $('o-pencil').onchange = (e) => { prefs.pencilOnly = e.target.checked; savePrefs(prefs); };
   $('o-ring').onchange = (e) => { prefs.ring = e.target.checked; savePrefs(prefs); };
+  $('o-theme').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; setTheme(b.dataset.v); sceneDirty = true; ui(); };
   $('o-hand').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; prefs.hand = b.dataset.v; savePrefs(prefs); ui(); };
   $('o-bg').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || page.type !== 'blank') return;
@@ -1095,6 +1102,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function startCast() {
     caster = cast.start(); castUi(); liveDirty = true;
     caster.tool(tools.castState());
+    caster.link(null); notes.castChanged();
     cloud.schedule(300); // 投影端要從雲端硬碟讀 PDF：確保已上傳
     toast('投影中。在教室電腦打開 Teaching Studio 網址後面加上 #projector', 5000);
   }
@@ -1110,14 +1118,48 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (caster) {
       const er = caster.error;
       const v = await menuDialog({ title: `${er ? (er.denied ? '投影送不出去：Firebase 拒絕寫入（請檢查資料庫規則是否已發布）' : `投影連線中斷，重試中…（${er.message}）`) : '投影中'}\n帳號：${fb.user()?.email || '（未知）'}（教室電腦要登入同一個）\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [{ v: 'stop', label: '停止投影', danger: true }] });
-      if (v === 'stop') { caster.stop(); caster = null; castErr = false; cast.stopWanted(); castUi(); toast('已停止投影'); }
+      if (v === 'stop') { caster.stop(); caster = null; castErr = false; cast.stopWanted(); castUi(); showLink(null); notes.castChanged(); toast('已停止投影'); }
       return;
     }
     if (fb.signedIn()) { startCast(); return; }
     // 需要 Google 登入時，必須在點擊當下（不能先 await）開登入視窗
     connectCast(!auth.token());
   };
-  if (cast.wanted() && fb.configured() && fb.signedIn()) { caster = cast.start(); caster.tool(tools.castState()); }
+  if (cast.wanted() && fb.configured() && fb.signedIn()) { caster = cast.start(); caster.tool(tools.castState()); caster.link(null); }
+  // ---------- 備註（網址可以在投影端打開） ----------
+  const notes = createNotes({
+    root, btn: $('b-note'),
+    page: () => page, pageNo: () => pageIdx + 1,
+    recs: (pid) => arrOf('note', pid),
+    save: (pid) => { dirty.add(dk(NOTE, pid)); materialDirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 400); },
+    casting: () => !!caster,
+    project: (l) => {
+      if (!caster) { toast('還沒開始投影'); return; }
+      showLink({ id: uid(), u: l.u, l: l.l });
+    },
+  });
+  /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
+  let liveLink = null;
+  function showLink(l) {
+    liveLink = l;
+    caster?.link(l);
+    const bar = $('link-live');
+    bar.hidden = !l;
+    linkPaused = false;
+    // YouTube 影片可以從 iPad 暫停／播放（其他網站沒辦法從外面控制）
+    $('link-play').hidden = !(l && isVideo(l.u));
+    $('link-play').textContent = '暫停';
+    if (l) { bar.querySelector('span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
+  }
+  let linkPaused = false, linkCmdN = 0;
+  const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);
+  $('link-close').onclick = () => showLink(null);
+  $('link-play').onclick = () => {
+    if (!liveLink || !caster) return;
+    linkPaused = !linkPaused;
+    caster.linkCmd(liveLink.id, linkPaused ? 'pause' : 'play', ++linkCmdN);
+    $('link-play').textContent = linkPaused ? '播放' : '暫停';
+  };
   // ---------- 課堂工具 ----------
   const toolPanel = tools.mount(root, $('b-tools'), { classId: cls?.id || null });
   const offTools = tools.onChange((st) => caster?.tool(st));
@@ -1167,8 +1209,6 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     m.pages.splice(to, 0, p);
     afterPagesChanged();
   }
-  $('p-up').onclick = () => movePage(pageIdx, pageIdx - 1);
-  $('p-down').onclick = () => movePage(pageIdx, pageIdx + 1);
   $('p-add').onclick = () => {
     const np = store.blankPage(page.w, page.h, page.type === 'blank' ? page.bg : 'grid');
     if (lesson) {
@@ -1307,8 +1347,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
 
   // ---------- 生命週期 ----------
   on(window, 'resize', () => { resize(); fit(); ensureBase(page); });
-  on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { flushMeta(); flush(); } });
-  on(window, 'pagehide', () => { flushMeta(); flush(); });
+  on(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') { notes.flush(); flushMeta(); flush(); } });
+  on(window, 'pagehide', () => { notes.flush(); flushMeta(); flush(); });
+  document.fonts?.ready.then(() => { sceneDirty = true; }); // 遮罩標籤用介面字體
 
   ctxLabel();
   castUi();
@@ -1324,6 +1365,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     closed = true;
     ac.abort();
     clearTimeout(tileT);
+    notes.flush();
     flushMeta();
     await flush();
     if (coverDirty) { m.cover = null; await store.saveMaterial(m, false).catch(console.error); }
@@ -1334,6 +1376,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     cancelRender(tileJob); if (tile) freeCanvas(tile.canvas);
     sidebar.destroy();
     offTools(); toolPanel.destroy();
+    if (liveLink) caster?.link(null);
+    notes.destroy();
     clearThumbCache();
     freeCanvas(scene); freeCanvas(live);
     root.innerHTML = '';

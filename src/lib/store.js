@@ -11,6 +11,8 @@ export const lessonLayer = (lessonId) => `lesson:${lessonId}`;
 export const privLayer = (lessonId) => (lessonId ? `priv:lesson:${lessonId}` : 'priv:tpl');
 /** 遮罩（備課時建立，跟著範本）。紀錄格式 {id, z, t:'mask', r:[x0,y0,x1,y1], c, l}；各班掀開狀態存在 lesson.open */
 export const MASK_LAYER = 'mask';
+/** 每頁的備註（只有老師看得到，跟著範本）。紀錄格式見 src/editor/notes.js */
+export const NOTE_LAYER = 'note';
 const isLessonLayer = (layerId, lessonId) => layerId === lessonLayer(lessonId) || layerId === privLayer(lessonId);
 export const BLANK = { w: 1600, h: 1000 };
 
@@ -191,6 +193,8 @@ export async function deleteLesson(id) {
   const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
   await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => isLessonLayer(r.layerId, id)).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
 }
+/** 備註的存檔格式 */
+export const noteData = (r) => ({ id: r.id, z: r.z, t: 'note', s: r.s || '' });
 /** 遮罩紀錄的存檔格式 */
 export const maskData = (k) => ({ id: k.id, z: k.z, t: 'mask', r: k.r.map((x) => Math.round(x * 100) / 100), c: k.c, l: k.l || '' });
 /** 取得（沒有就建立）某班使用某份教材的上課紀錄 */

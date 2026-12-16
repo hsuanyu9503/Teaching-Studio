@@ -7,6 +7,7 @@ import { closeAll } from '../pdf/pdf.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
 import { ICONS } from '../ui/icons.js';
+import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtDate = (t) => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
@@ -24,6 +25,7 @@ export async function openLibrary(root, hooks) {
       <button class="btn cloud" id="l-cloud">${ICONS.cloud}<span>雲端</span></button>
       <button class="btn" id="l-backup">${ICONS.archive}<span>備份</span></button>
       <input id="l-restore" type="file" accept=".zip,application/zip" hidden>
+      <button class="btn" id="l-theme" aria-label="外觀：淺色、深色或系統" title="外觀">${ICONS.theme}</button>
       <button class="btn" id="l-classes">${ICONS.users}<span>班級</span></button>
       <button class="btn" id="l-blank">${ICONS.plus}<span>空白筆記</span></button>
       <button class="btn btn-main" id="l-import">${ICONS.file}<span>匯入 PDF</span></button>
@@ -214,6 +216,11 @@ export async function openLibrary(root, hooks) {
   };
 
   // 班級管理：新增、重新命名、刪除
+  root.querySelector('#l-theme').onclick = async () => {
+    const cur = getTheme();
+    const v = await menuDialog({ title: '外觀', items: THEME_OPTS.map(([k, l]) => ({ v: k, label: `${k === cur ? '✓ ' : ''}${l}` })) });
+    if (v) setTheme(v);
+  };
   root.querySelector('#l-classes').onclick = async () => {
     const classes = await store.listClasses();
     const v = await menuDialog({ title: classes.length ? '班級' : '還沒有班級', items: [

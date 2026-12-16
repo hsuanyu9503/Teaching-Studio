@@ -1,4 +1,4 @@
-// 頁面縮圖側欄：點選跳頁、長按拖曳調整順序、插入空白頁、刪除頁面。
+// 頁面縮圖側欄：點選跳頁、按住縮圖拖曳調整順序（手指滑動捲動清單）、插入空白頁、刪除頁面。
 import { renderThumb } from './pagepaint.js';
 
 const THUMB_W = 132;
@@ -77,65 +77,89 @@ export function createSidebar(o) {
     setTimeout(pump, 30);
   }
 
-  // ---------- 點選與長按拖曳排序 ----------
-  let press = null; // {pid, el, i, y0, timer, drag, over}
+  // ---------- 點選與拖曳排序（像 Goodnotes） ----------
+  // 手指上下滑＝捲動清單；按住縮圖約 0.3 秒，縮圖浮起來後再拖＝換位置，其他縮圖即時讓位；拖到上下邊緣自動捲動。
+  const HOLD = 300;
+  let press = null; // {pid, el, i, x0, y0, timer, drag, over, lastY, grab, slots, step, st0}
   list.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('.th');
-    if (!el || press) return;
-    press = { pid: e.pointerId, el, i: +el.dataset.i, x0: e.clientX, y0: e.clientY, drag: false, over: +el.dataset.i, moved: false };
-    press.timer = setTimeout(() => startDrag(e), 380);
+    if (!el || press || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    press = { pid: e.pointerId, el, i: +el.dataset.i, x0: e.clientX, y0: e.clientY, drag: false, over: +el.dataset.i, lastY: e.clientY };
+    press.timer = setTimeout(lift, HOLD);
   });
-  function startDrag() {
-    if (!press || press.moved) return;
-    press.drag = true;
-    try { list.setPointerCapture(press.pid); } catch { /* ignore */ }
-    press.el.classList.add('dragging');
+  /** 浮起來：記下每一格的位置，之後依手指位置算出要放在第幾格 */
+  function lift() {
+    if (!press || press.drag) return;
+    const p = press;
+    p.drag = true;
+    try { list.setPointerCapture(p.pid); } catch { /* ignore */ }
+    const lr = list.getBoundingClientRect();
+    p.st0 = list.scrollTop;
+    p.slots = [...list.children].map((it) => { const r = it.getBoundingClientRect(); return { top: r.top - lr.top + p.st0, h: r.height }; });
+    const me = p.slots[p.i];
+    const gap = p.slots.length > 1 ? (p.slots[1].top - p.slots[0].top - p.slots[0].h) : 14;
+    p.step = me.h + gap; // 其他縮圖讓位的距離
+    p.grab = p.y0 - lr.top + p.st0 - me.top; // 手指在縮圖裡的位置
     list.classList.add('sorting');
+    p.el.classList.add('dragging');
+    for (const it of list.children) if (it !== p.el) it.classList.add('shift');
     navigator.vibrate?.(10);
+    dragTo(p.lastY);
+  }
+  function dragTo(y) {
+    const p = press;
+    p.lastY = y;
+    const lr = list.getBoundingClientRect();
+    const top = y - lr.top + list.scrollTop - p.grab; // 拖著的縮圖在清單裡的上緣
+    p.el.style.transform = `translateY(${top - p.slots[p.i].top}px) scale(1.04)`;
+    const mid = top + p.slots[p.i].h / 2;
+    let to = 0;
+    p.slots.forEach((sl, j) => { if (j !== p.i && sl.top + sl.h / 2 < mid) to++; });
+    if (to === p.over) return;
+    p.over = to;
+    [...list.children].forEach((it, j) => {
+      if (j === p.i) return;
+      const d = j > p.i && j <= to ? -p.step : j < p.i && j >= to ? p.step : 0;
+      it.style.transform = d ? `translateY(${d}px)` : '';
+    });
   }
   list.addEventListener('pointermove', (e) => {
     if (!press || e.pointerId !== press.pid) return;
     if (!press.drag) {
-      if (Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > 8) { press.moved = true; clearTimeout(press.timer); }
+      // 還沒浮起來就移動了：這是捲動，不是排序
+      if (Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > 8) { clearTimeout(press.timer); press = null; }
       return;
     }
-    press.el.style.transform = `translateY(${e.clientY - press.y0}px)`;
-    // 找出放下的位置
-    const items = [...list.children];
-    let to = items.length - 1;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i] === press.el) continue;
-      const r = items[i].getBoundingClientRect();
-      if (e.clientY < r.top + r.height / 2) { to = i > press.i ? i - 1 : i; break; }
-    }
-    press.over = to;
-    items.forEach((it, i) => it.classList.toggle('drop-before', press.over < press.i ? i === press.over : false));
-    items.forEach((it, i) => it.classList.toggle('drop-after', press.over > press.i ? i === press.over : false));
-    autoScroll(e.clientY);
+    dragTo(e.clientY);
+    autoScroll();
   });
   let scrollT = 0;
-  function autoScroll(y) {
+  function autoScroll() {
     cancelAnimationFrame(scrollT);
-    const r = list.getBoundingClientRect();
-    const v = y < r.top + 50 ? -8 : y > r.bottom - 50 ? 8 : 0;
-    if (v && press?.drag) { list.scrollTop += v; scrollT = requestAnimationFrame(() => autoScroll(y)); }
+    if (!press?.drag) return;
+    const r = list.getBoundingClientRect(), y = press.lastY;
+    const v = y < r.top + 60 ? -Math.min(14, (r.top + 60 - y) / 4 + 3) : y > r.bottom - 60 ? Math.min(14, (y - r.bottom + 60) / 4 + 3) : 0;
+    if (!v) return;
+    const before = list.scrollTop;
+    list.scrollTop += v;
+    if (list.scrollTop !== before) dragTo(y);
+    scrollT = requestAnimationFrame(autoScroll);
   }
   function endPress(e, cancel) {
     if (!press || e.pointerId !== press.pid) return;
     clearTimeout(press.timer); cancelAnimationFrame(scrollT);
     const p = press; press = null;
     if (p.drag) {
-      p.el.classList.remove('dragging'); p.el.style.transform = '';
       list.classList.remove('sorting');
-      for (const it of list.children) it.classList.remove('drop-before', 'drop-after');
+      for (const it of list.children) { it.classList.remove('dragging', 'shift'); it.style.transform = ''; }
       if (!cancel && p.over !== p.i) o.move(p.i, p.over);
-    } else if (!p.moved && !cancel) {
+    } else if (!cancel) {
       o.go(p.el.dataset.id);
     }
   }
   list.addEventListener('pointerup', (e) => endPress(e, false));
   list.addEventListener('pointercancel', (e) => endPress(e, true));
-  // 拖曳中阻止 iOS 捲動整個清單
+  // 浮起來之後不要讓清單跟著手指捲動
   list.addEventListener('touchmove', (e) => { if (press?.drag) e.preventDefault(); }, { passive: false });
   list.addEventListener('contextmenu', (e) => e.preventDefault());
 

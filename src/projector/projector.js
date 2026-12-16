@@ -6,18 +6,22 @@ import { fetchFile } from '../sync/sync.js';
 import { paintLayer, paintLive } from '../ink/stroke.js';
 import { paintRuling } from '../editor/pagepaint.js';
 import { fmt } from '../tools/tools.js';
+import { embedUrl } from '../editor/notes.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export async function openProjector(root) {
   root.className = 'projector';
+  try { localStorage.setItem('ts-device', 'projector'); } catch { /* ignore */ } // 安裝成應用程式後，從桌面圖示打開直接進投影畫面
   root.innerHTML = `
     <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
     <div id="pj-msg" hidden></div>
     <div id="pj-note" hidden></div>
     <div id="pj-timer" hidden></div>
     <div id="pj-show" hidden></div>
+    <div id="pj-act" hidden>點一下這個畫面，之後打開的影片才能自動播放（有聲音）</div>
+    <div id="pj-web" hidden><button id="pj-unmute" hidden>🔇 影片目前靜音，點一下開啟聲音</button><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -64,7 +68,7 @@ export async function openProjector(root) {
     note(null);
     if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount });
     if (!tree?.on || !tree.page) {
-      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
+      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。開始投影後，在這台電腦點一下畫面就會全螢幕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${standalone() ? '' : '<p class="pj-tip">建議：把這個網頁安裝成應用程式（Chrome 網址列右側的「安裝」圖示）。<br>安裝後影片會自動有聲音播放，之後從桌面圖示打開就是投影畫面。</p>'}${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
     }
     if (missing && tree.page.type === 'pdf' && missing.fileId === tree.page.fileId) {
       msg(null);
@@ -96,9 +100,91 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); }, dot);
     showMessage();
   }
+
+  // ---------- 老師打開的連結：整個畫面內嵌顯示（YouTube 等轉成內嵌播放） ----------
+  let linkId = null, cmdN = null;
+  function showLink() {
+    const l = (tree?.on && tree.link) || null;
+    const we = $('pj-web'), fr = we.querySelector('iframe');
+    if (!l || !/^https?:/i.test(l.u || '')) {
+      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); } // 換成空白才會停止影片聲音
+      return;
+    }
+    if (l.id === linkId) {
+      // iPad 按了暫停／播放
+      const c = l.cmd;
+      if (c && c.id === linkId && c.n !== cmdN) {
+        cmdN = c.n;
+        const fr = we.querySelector('iframe');
+        if (c.a === 'pause') ytSend(fr, 'pauseVideo'); else ytSend(fr, 'playVideo');
+      }
+      return;
+    }
+    linkId = l.id; cmdN = l.cmd?.n ?? null;
+    we.querySelector('span').textContent = l.l || l.u;
+    we.querySelector('a').href = l.u;
+    ytReset();
+    fr.src = embedUrl(l.u);
+    we.hidden = false;
+    if (/youtube-nocookie\.com\/embed\//.test(fr.src)) ytWatch(fr);
+  }
+  // YouTube 自動播放：Chrome 要這個頁面被點過一次，才允許「有聲音」的自動播放。
+  // 開影片後幾秒還沒開始播：改成靜音播放（一定可以），畫面上出現「點一下開啟聲音」。
+  let ytState = -1, ytT = 0, ytPing = 0;
+  function ytReset() { clearTimeout(ytT); clearInterval(ytPing); ytState = -1; $('pj-unmute').hidden = true; }
+  const ytSend = (fr, func, args = []) => fr.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  function ytWatch(fr) {
+    // 請播放器回報狀態（載入前送的會被忽略，所以重複送幾次）
+    let n = 0;
+    ytPing = setInterval(() => { fr.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'pj' }), '*'); if (++n > 20) clearInterval(ytPing); }, 250);
+    ytT = setTimeout(() => {
+      if (ytState === 1 || ytState === 3) return; // 播放中／緩衝中
+      ytSend(fr, 'mute'); ytSend(fr, 'playVideo');
+      $('pj-unmute').hidden = false;
+    }, 3500);
+  }
+  function onYtMsg(e) {
+    if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+    let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    const st = d?.event === 'onStateChange' ? d.info : d?.info?.playerState;
+    if (typeof st === 'number') ytState = st;
+  }
+  addEventListener('message', onYtMsg);
+  $('pj-unmute').onclick = () => {
+    const fr = $('pj-web').querySelector('iframe');
+    ytSend(fr, 'unMute'); ytSend(fr, 'playVideo');
+    $('pj-unmute').hidden = true;
+  };
+  // 全螢幕與有聲自動播放：瀏覽器規定都要在這台電腦點一下才行（網頁不能自己全螢幕）。
+  // 開始投影時先試著自動全螢幕（學校用管理政策允許時會成功）；不行就提示點一下畫面，點一下同時解決兩件事。
+  // 老師停止投影時自動結束全螢幕。
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  const activated = () => standalone() || (navigator.userActivation ? navigator.userActivation.hasBeenActive : true);
+  const isLive = () => !!(tree?.on && tree.page);
+  const goFull = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); };
+  let wasLive = false;
+  function fullState() {
+    const live = isLive();
+    document.body.dataset.pjLive = live ? '1' : ''; // 投影中不要自動更新重新載入（會失去全螢幕）
+    if (live && !wasLive) goFull();
+    if (!live && wasLive && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    wasLive = live;
+    actHint();
+  }
+  function actHint() {
+    const el = $('pj-act'), live = isLive();
+    const needFull = live && document.fullscreenEnabled && !document.fullscreenElement;
+    const needAct = live && !activated();
+    el.hidden = !(needFull || needAct);
+    el.textContent = needFull ? '在這台電腦點一下畫面：全螢幕投影（影片也會自動有聲音）' : '點一下這個畫面，之後打開的影片才能自動播放（有聲音）';
+  }
+  root.addEventListener('click', (e) => { if (isLive() && !e.target.closest('button,a')) goFull(); });
+  document.addEventListener('fullscreenchange', actHint);
+  const onAct = () => setTimeout(actHint, 0);
+  addEventListener('pointerdown', onAct, true); addEventListener('keydown', onAct, true);
 
   // ---------- 課堂工具：計時器、抽籤、分組 ----------
   let timerBase = null, timerKey = '', timerT = 0, showId = null, spinT = 0;
@@ -303,10 +389,10 @@ export async function openProjector(root) {
   document.addEventListener('visibilitychange', onVis);
   const full = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); };
   $('pj-full').onclick = full;
-  root.addEventListener('dblclick', full);
   let idleT = 0;
   const wake2 = () => { root.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => root.classList.add('idle'), 2500); };
   root.addEventListener('pointermove', wake2);
+  actHint();
   wake2();
   addEventListener('resize', resize);
 
@@ -322,6 +408,8 @@ export async function openProjector(root) {
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
     removeEventListener('resize', resize);
+    document.removeEventListener('fullscreenchange', actHint); delete document.body.dataset.pjLive;
+    removeEventListener('message', onYtMsg); removeEventListener('pointerdown', onAct, true); removeEventListener('keydown', onAct, true); ytReset();
     document.removeEventListener('visibilitychange', onVis);
     wake?.release?.().catch?.(() => {});
     document.title = 'Teaching Studio';

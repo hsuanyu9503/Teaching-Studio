@@ -11,8 +11,9 @@
 //           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
-//   tool: { timer: {m, run, ms, done} | null,  課堂工具：計時器（ms = 送出當下的剩餘／經過時間）
+//   tool: { timer: {run, ms, done} | null,  課堂工具：倒數計時（ms = 送出當下的剩餘時間）
 //           show: {k:'pick', id, who, pool} | {k:'groups', id, groups} | null } | null
+//   link: { id, u, l, cmd?: {n, a:'play'|'pause'} } | null  老師在投影端打開的連結（投影端以內嵌畫面顯示；cmd = 影片播放／暫停）
 //   ts }
 import * as fb from './fb.js';
 import { toData } from '../ink/stroke.js';
@@ -98,8 +99,12 @@ export function createCaster() {
     },
     /** 課堂工具（計時器、抽籤、分組結果） */
     tool(st) { w.update({ tool: st && (st.timer || st.show) ? st : null }); },
+    /** 在投影端打開連結（null = 關閉） */
+    link(st) { w.update({ link: st ? { id: st.id, u: st.u, l: st.l || '' } : null }); },
+    /** 投影端的影片播放／暫停（n 每次加一，投影端看到新的 n 才執行） */
+    linkCmd(id, a, n) { w.update({ 'link/cmd': { id, a, n } }); },
     /** 停止投影：投影端回到等待畫面 */
-    stop() { w.update({ on: false, page: null, live: null, view: null, tool: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
+    stop() { w.update({ on: false, page: null, live: null, view: null, tool: null, link: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
   };
 }
 

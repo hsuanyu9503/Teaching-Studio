@@ -20,7 +20,8 @@ src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
 src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freehand 參數、螢光筆 multiply）
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
-src/editor/sidebar.js      頁面縮圖側欄：跳頁、長按拖曳排序
+src/editor/sidebar.js      頁面縮圖側欄：跳頁、手指滑動捲動、按住 0.3 秒浮起後拖曳排序（其他縮圖即時讓位、邊緣自動捲動）
+src/editor/notes.js        每頁備註；備註裡的網址點一下打開（投影中在投影端打開）
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
 src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除、匯出 PDF、備份／還原
 src/export/pdfexport.js    匯出 PDF（pdf-lib，動態載入）
@@ -35,7 +36,7 @@ src/live/cast.js           老師端：把目前頁面的差異送到投影端
 src/live/config.js         Firebase 設定（設定見 docs/FIREBASE_SETUP.md）
 src/projector/projector.js 投影端畫面（#projector）
 src/tools/tools.js         課堂工具：倒數計時、抽籤、分組、學生名單
-src/ui/                    對話框、提示、圖示
+src/ui/                    對話框、提示、圖示、外觀（theme.js：淺色／深色／系統）
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
 
@@ -91,6 +92,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   - `priv:tpl`／`priv:lesson:<lessonId>`：老師專用筆跡（只有 iPad 看得到；不送到投影端、不匯出到 PDF）。
     備課時寫的跟著範本，上課時寫的只屬於那個班，規則和一般筆跡相同
   - `mask`：遮罩，紀錄格式 `{ id, z, t:'mask', r:[x0,y0,x1,y1], c, l }`（`l` 是標籤），只能在備課時建立、移動、刪除
+  - `note`：每頁備註，紀錄格式 `{ id, z, t:'note', s }`（每頁最多一筆）。跟著範本，備課、上課都能改；只有 iPad 看得到，不投影、不匯出
 
 ### 老師專用筆跡與遮罩
 
@@ -147,7 +149,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   | --- | --- |
   | `f-<id>.pdf` | PDF 原檔（不會改；檔案資訊放在 Drive 的 description） |
   | `c-<id>.json.gz` | 班級 |
-  | `m-<id>.json.gz` | 教材（頁面清單）+ 範本筆跡 `ink`，有用到時加上 `priv`（範本的老師專用）、`mask`（遮罩） |
+  | `m-<id>.json.gz` | 教材（頁面清單）+ 範本筆跡 `ink`，有用到時加上 `priv`（範本的老師專用）、`mask`（遮罩）、`note`（備註） |
   | `l-<id>.json.gz` | 上課紀錄（班級專屬頁、`open`）+ 本班筆跡 `ink`，有用到時加上 `priv` |
 
   `priv`、`mask` 和 `ink` 一樣以 id 三方合併；沒有用到時不放這兩個欄位，內容和以前完全相同（不會重新上傳）。
@@ -190,6 +192,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
+  link: { id, u, l, cmd? } | null  老師從備註打開的網址（投影端整個畫面內嵌顯示；cmd = 影片播放／暫停）
   tool: { timer: { run, ms, done } | null,   課堂工具（沒有在用時為 null）
           show: { k:'pick', id, who, pool } | { k:'groups', id, groups } | null }
   ```
@@ -200,6 +203,24 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 投影端：PDF 從本機（IndexedDB）讀，沒有就從雲端硬碟下載那一個 `f-<id>.pdf`（不同步整個教材庫）。
   老師放大時投影端跟著顯示同一範圍，PDF 重新算繪成清晰的點陣圖。全螢幕、游標自動隱藏、Wake Lock 防止休眠。
 - 老師專用筆跡完全不送（切到老師專用時，正在畫的筆畫也不送）。
+- 全螢幕：瀏覽器規定網頁要在那台電腦被點一下才能進入全螢幕（除非學校用管理政策 `AutomaticFullscreenAllowedForUrls` 允許）。
+  投影端在老師開始投影時先試著自動全螢幕；不行就在畫面下方提示「在這台電腦點一下畫面」，點畫面任何地方就全螢幕。
+  老師停止投影時自動結束全螢幕。投影中不會因為新版本而自動重新載入（等停止投影後才更新）。
+- 投影電腦建議把網頁安裝成應用程式（Chrome 網址列的安裝圖示）：影片可以有聲音自動播放，
+  之後從桌面圖示打開會直接進投影畫面（這台裝置打開過 `#projector` 就會記住，`localStorage['ts-device']`）。
+
+## 備註與網址（`src/editor/notes.js`）
+
+- 左下角「備註」按鈕開這一頁的備註（有備註時按鈕旁有紫色小點）。自動儲存，換頁時顯示該頁的備註。
+- 備註裡的網址列在下方，點一下就打開：沒有投影時在 iPad 開新分頁；投影中在投影端整個畫面打開，
+  iPad 下方出現「投影端正在顯示…［關閉，回到白板］」，按下去投影端就回到原本的頁面。
+- 投影端用 iframe 內嵌：YouTube 轉成 `youtube-nocookie.com/embed`（自動播放、保留 `t=` 起始時間），
+  Google 文件／試算表轉 `/preview`、簡報轉 `/embed`、雲端硬碟檔案轉 `/preview`、Vimeo 轉 player。
+  其他網站直接內嵌；不允許被內嵌的網站，投影端上方有「點這裡在新分頁開啟」可在教室電腦上點。
+- 自動播放：YouTube 內嵌帶 `autoplay=1&enablejsapi=1`。Chrome 要投影頁被點過一次（例如按「全螢幕」）才允許有聲音的自動播放，
+  所以投影頁還沒被點過時，下方顯示「點一下這個畫面…」。若 3.5 秒後播放器還沒回報「播放中」（被瀏覽器擋住），
+  就用 postMessage 改成靜音播放，並顯示「影片目前靜音，點一下開啟聲音」。
+- YouTube 影片可以從 iPad 暫停／播放：iPad 寫 `link/cmd = { id, a:'pause'|'play', n }`，投影端看到新的 `n` 就用 postMessage 呼叫播放器的 `pauseVideo`／`playVideo`。
 
 ## 課堂工具（`src/tools/tools.js`）
 
@@ -254,8 +275,14 @@ files/<id>.pdf  PDF 原檔
 - 工具轉盤（C 形弧，仿 Apple Pencil 工具盤；上端是顏色與粗細，選到時在外圈展開第二層弧；預設在筆尖左側、可在設定改右側，靠邊自動翻面）：網頁收不到 Apple Pencil Pro 的按壓（squeeze）訊號，改為「筆尖點下後不動約 0.5 秒」叫出；往工具方向滑過去放開即切換，或原地放開後再點選。可在設定關閉。
 - 復原/重做以「每一頁」為單位，切換頁面後回來仍可復原。
 
+## 外觀
+
+- 淺色／深色／系統（跟著 iPad 的設定），在教材庫的外觀按鈕或書寫畫面的設定裡切換，每台裝置自己記（`localStorage['ts-theme']`）。
+- 顏色都用 CSS `light-dark()`，切換只是改 `color-scheme`；書寫的紙面一律白色，投影端一律深色背景。
+
 ## PWA 與離線
 
 - `vite-plugin-pwa` 產生 Service Worker，預先快取程式、PDF.js worker、中日韓字型對照表（cmaps）、標準字型與 wasm 解碼器，**教室沒有網路也能開 PDF**。
+- 介面字體是芫荽（Iansui，SIL OFL 1.1，`@fontsource/iansui`），用完整的繁體中文字型檔（約 1.7 MB）一起預先快取，離線也能顯示。
 - 有新版本時不會自動重新整理（避免上課書寫到一半被刷新），而是顯示提示讓老師自己點更新。
 - Safari 對一般網站的資料可能在 7 天未使用後清除；**加到主畫面**的 PWA 不受此限。匯入時會呼叫 `navigator.storage.persist()`。
