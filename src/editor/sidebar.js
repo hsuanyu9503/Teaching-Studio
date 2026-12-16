@@ -1,4 +1,4 @@
-// 頁面縮圖側欄：點選跳頁、長按拖曳調整順序、插入空白頁、刪除頁面。
+// 頁面縮圖側欄：點選跳頁、按住拖曳調整順序（右側捲動條捲動清單）、插入空白頁、刪除頁面。
 import { renderThumb } from './pagepaint.js';
 
 const THUMB_W = 132;
@@ -37,6 +37,7 @@ export function createSidebar(o) {
       <div class="th-img" style="aspect-ratio:${p.w}/${p.h}">${urls.has(p.id) ? `<img src="${urls.get(p.id)}" alt="" draggable="false">` : ''}</div>
       <span class="th-n">${i + 1}${own ? '<em>本班</em>' : ''}</span></div>`; }).join('');
     for (const el of list.children) io.observe(el);
+    requestAnimationFrame(placeKnob);
     for (const p of pages) if (!urls.has(p.id)) stale.add(p.id);
     pump();
   }
@@ -77,72 +78,115 @@ export function createSidebar(o) {
     setTimeout(pump, 30);
   }
 
-  // ---------- 點選與長按拖曳排序 ----------
-  let press = null; // {pid, el, i, y0, timer, drag, over}
+  // ---------- 點選與拖曳排序 ----------
+  // 按住縮圖一拖就換位置（不必長按）；清單用右側的捲動條或拖到邊緣自動捲動。
+  let press = null; // {pid, el, i, x0, y0, st0, drag, over, lastY}
   list.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('.th');
     if (!el || press) return;
-    press = { pid: e.pointerId, el, i: +el.dataset.i, x0: e.clientX, y0: e.clientY, drag: false, over: +el.dataset.i, moved: false };
-    press.timer = setTimeout(() => startDrag(e), 380);
+    press = { pid: e.pointerId, el, i: +el.dataset.i, x0: e.clientX, y0: e.clientY, st0: list.scrollTop, drag: false, over: +el.dataset.i, lastY: e.clientY };
+    try { list.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   });
   function startDrag() {
-    if (!press || press.moved) return;
     press.drag = true;
-    try { list.setPointerCapture(press.pid); } catch { /* ignore */ }
     press.el.classList.add('dragging');
     list.classList.add('sorting');
     navigator.vibrate?.(10);
   }
-  list.addEventListener('pointermove', (e) => {
-    if (!press || e.pointerId !== press.pid) return;
-    if (!press.drag) {
-      if (Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > 8) { press.moved = true; clearTimeout(press.timer); }
-      return;
-    }
-    press.el.style.transform = `translateY(${e.clientY - press.y0}px)`;
+  function dragTo(y) {
+    press.lastY = y;
+    press.el.style.transform = `translateY(${y - press.y0 + list.scrollTop - press.st0}px)`;
     // 找出放下的位置
     const items = [...list.children];
     let to = items.length - 1;
     for (let i = 0; i < items.length; i++) {
       if (items[i] === press.el) continue;
       const r = items[i].getBoundingClientRect();
-      if (e.clientY < r.top + r.height / 2) { to = i > press.i ? i - 1 : i; break; }
+      if (y < r.top + r.height / 2) { to = i > press.i ? i - 1 : i; break; }
     }
     press.over = to;
     items.forEach((it, i) => it.classList.toggle('drop-before', press.over < press.i ? i === press.over : false));
     items.forEach((it, i) => it.classList.toggle('drop-after', press.over > press.i ? i === press.over : false));
-    autoScroll(e.clientY);
+  }
+  list.addEventListener('pointermove', (e) => {
+    if (!press || e.pointerId !== press.pid) return;
+    if (!press.drag) {
+      if (Math.hypot(e.clientX - press.x0, e.clientY - press.y0) < 6) return;
+      startDrag();
+    }
+    dragTo(e.clientY);
+    autoScroll();
   });
   let scrollT = 0;
-  function autoScroll(y) {
+  function autoScroll() {
     cancelAnimationFrame(scrollT);
-    const r = list.getBoundingClientRect();
-    const v = y < r.top + 50 ? -8 : y > r.bottom - 50 ? 8 : 0;
-    if (v && press?.drag) { list.scrollTop += v; scrollT = requestAnimationFrame(() => autoScroll(y)); }
+    if (!press?.drag) return;
+    const r = list.getBoundingClientRect(), y = press.lastY;
+    const v = y < r.top + 60 ? -Math.min(14, (r.top + 60 - y) / 4 + 3) : y > r.bottom - 60 ? Math.min(14, (y - r.bottom + 60) / 4 + 3) : 0;
+    if (!v) return;
+    const before = list.scrollTop;
+    list.scrollTop += v;
+    if (list.scrollTop !== before) dragTo(y);
+    scrollT = requestAnimationFrame(autoScroll);
   }
   function endPress(e, cancel) {
     if (!press || e.pointerId !== press.pid) return;
-    clearTimeout(press.timer); cancelAnimationFrame(scrollT);
+    cancelAnimationFrame(scrollT);
     const p = press; press = null;
     if (p.drag) {
       p.el.classList.remove('dragging'); p.el.style.transform = '';
       list.classList.remove('sorting');
       for (const it of list.children) it.classList.remove('drop-before', 'drop-after');
       if (!cancel && p.over !== p.i) o.move(p.i, p.over);
-    } else if (!p.moved && !cancel) {
+    } else if (!cancel) {
       o.go(p.el.dataset.id);
     }
   }
   list.addEventListener('pointerup', (e) => endPress(e, false));
   list.addEventListener('pointercancel', (e) => endPress(e, true));
-  // 拖曳中阻止 iOS 捲動整個清單
-  list.addEventListener('touchmove', (e) => { if (press?.drag) e.preventDefault(); }, { passive: false });
+  list.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
   list.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---------- 捲動條（手指拖動縮圖是排序，捲動改用這條） ----------
+  const track = document.createElement('div');
+  track.className = 'th-track';
+  track.innerHTML = '<div class="th-knob"></div>';
+  list.after(track);
+  const knob = track.firstChild;
+  function placeKnob() {
+    const ch = list.clientHeight, sh = list.scrollHeight;
+    track.hidden = sh <= ch + 2;
+    if (track.hidden) return;
+    const th = track.clientHeight, kh = Math.max(44, th * ch / sh);
+    knob.style.height = kh + 'px';
+    knob.style.transform = `translateY(${(th - kh) * list.scrollTop / (sh - ch)}px)`;
+  }
+  list.addEventListener('scroll', placeKnob, { passive: true });
+  const ro = new ResizeObserver(placeKnob); ro.observe(list);
+  let bar = null; // {pid, y0, st0}
+  track.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const ch = list.clientHeight, sh = list.scrollHeight, th = track.clientHeight, kh = knob.offsetHeight;
+    const r = knob.getBoundingClientRect();
+    // 點在捲動條空白處：先跳過去，讓把手中心對準手指
+    if (e.clientY < r.top || e.clientY > r.bottom) {
+      const tr = track.getBoundingClientRect();
+      list.scrollTop = ((e.clientY - tr.top - kh / 2) / (th - kh)) * (sh - ch);
+    }
+    bar = { pid: e.pointerId, y0: e.clientY, st0: list.scrollTop, ratio: (sh - ch) / Math.max(1, th - kh) };
+    track.classList.add('on');
+    try { track.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  track.addEventListener('pointermove', (e) => { if (bar && e.pointerId === bar.pid) list.scrollTop = bar.st0 + (e.clientY - bar.y0) * bar.ratio; });
+  const endBar = (e) => { if (bar && e.pointerId === bar.pid) { bar = null; track.classList.remove('on'); } };
+  track.addEventListener('pointerup', endBar);
+  track.addEventListener('pointercancel', endBar);
+  track.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
   return {
     render, setCurrent, invalidate,
-    show() { o.root.hidden = false; render(); setCurrent(o.current()); },
+    show() { o.root.hidden = false; render(); setCurrent(o.current()); placeKnob(); },
     hide() { o.root.hidden = true; },
-    destroy() { closed = true; io.disconnect(); for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); },
+    destroy() { closed = true; io.disconnect(); ro.disconnect(); for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); },
   };
 }

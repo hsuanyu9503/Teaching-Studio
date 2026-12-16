@@ -1,3 +1,6 @@
+// 介面字體：芫荽（Iansui，SIL OFL）。整套繁中字型約 1.7 MB，跟著 App 預先快取，離線也能用
+import '@fontsource/iansui/chinese-traditional-400.css';
+import '@fontsource/iansui/latin-400.css';
 import './styles.css';
 import { openLibrary } from './library/library.js';
 import { openEditor } from './editor/editor.js';

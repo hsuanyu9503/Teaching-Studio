@@ -1,7 +1,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#dcdad5,#26272a);--bar:light-dark(#ffffff,#1c1d20);--ink:light-dark(#06222e,#e8eef0);--mute:light-dark(#6b7b82,#97a3a8);--line:light-dark(#e3e6e8,#34363a);--acc:#ff2e7e;--on:light-dark(#06222e,#e8eef0);--onink:light-dark(#fff,#06222e);--danger:#d62828}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
-body{background:var(--bg);color:var(--ink);font:15px/1.4 "Noto Sans TC","PingFang TC",-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 Iansui,"PingFang TC","Noto Sans TC",-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
 #app{position:fixed;inset:0}
 button{font:inherit;color:inherit;background:none;border:0;border-radius:11px;min-width:44px;height:44px;display:grid;place-items:center;cursor:pointer;padding:0 6px;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
@@ -49,8 +49,13 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 
 /* 頁面縮圖側欄 */
 #side{position:fixed;z-index:4;left:calc(env(safe-area-inset-left) + 10px);top:calc(env(safe-area-inset-top) + 72px);bottom:calc(env(safe-area-inset-bottom) + 10px);width:164px;display:flex;flex-direction:column;background:var(--bar);border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.14),0 0 0 1px var(--line);overflow:hidden}
-#thumbs{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px}
-#thumbs.sorting{touch-action:none}
+#thumbs{flex:1;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:none;padding:12px 22px 16px 10px;display:flex;flex-direction:column;gap:14px}
+#thumbs::-webkit-scrollbar{display:none}
+.th-track{position:absolute;right:0;top:8px;bottom:56px;width:22px;touch-action:none;cursor:pointer}
+.th-track[hidden]{display:none}
+.th-track::before{content:"";position:absolute;right:7px;top:0;bottom:0;width:4px;border-radius:2px;background:var(--line)}
+.th-knob{position:absolute;right:4px;top:0;width:10px;border-radius:5px;background:#9aa7b1}
+.th-track.on .th-knob{background:var(--acc)}
 .th{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;border-radius:8px;-webkit-touch-callout:none}
 .th-img{width:100%;background:#fff;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.18);overflow:hidden}
 .th-img img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
@@ -240,3 +245,36 @@ body.pj-on #toast{display:none}
 .pj-grid{display:grid;grid-template-columns:repeat(var(--cols),1fr);gap:2vh 2vw;width:100%;max-height:100%;overflow:hidden}
 .pj-g{background:#fff;color:#111;border-radius:18px;padding:1.6vh 1.6vw;font-size:clamp(16px,2.2vw,32px);line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .pj-g b{display:block;color:#1f4fd1;margin-bottom:.4em}
+
+/* 投影端：老師打開的連結 */
+#pj-web{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:#000}
+#pj-web[hidden]{display:none}
+#pj-web iframe{flex:1;width:100%;border:0;background:#fff}
+.pj-webbar{display:flex;align-items:center;gap:16px;padding:6px 14px;background:#14181a;color:#c9d3d6;font-size:14px;transition:opacity .4s}
+.pj-webbar span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pj-webbar a{color:#8ab4ff;white-space:nowrap}
+.projector.idle .pj-webbar{opacity:.25}
+
+/* 每頁備註 */
+#b-note{position:fixed;z-index:5;left:calc(env(safe-area-inset-left) + 12px);bottom:calc(env(safe-area-inset-bottom) + 12px);height:40px;padding:0 12px;display:flex;align-items:center;gap:6px;background:var(--bar);box-shadow:0 2px 10px rgba(0,0,0,.12);font-size:14px;color:var(--ink);border-radius:12px}
+#b-note svg{width:20px;height:20px}
+#b-note.has::after{content:"";width:8px;height:8px;border-radius:50%;background:#7b2cbf;margin-left:2px}
+#b-note.on{background:var(--ink);color:var(--bar)}
+.editor:has(#side:not([hidden])) #b-note{left:calc(env(safe-area-inset-left) + 186px)}
+.editor:has(#side:not([hidden])) .notes{left:calc(env(safe-area-inset-left) + 186px)}
+.notes{position:fixed;z-index:8;left:calc(env(safe-area-inset-left) + 12px);bottom:calc(env(safe-area-inset-bottom) + 62px);width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 150px);overflow:auto;background:var(--bar);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.22),0 0 0 1px var(--line);padding:12px;color:var(--ink);display:flex;flex-direction:column;gap:8px}
+.notes[hidden]{display:none}
+.nt-head{display:flex;align-items:center;justify-content:space-between}
+.nt-text{width:100%;box-sizing:border-box;font:inherit;font-size:16px;line-height:1.5;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical;min-height:96px;-webkit-user-select:text;user-select:text}
+.nt-urls:empty{display:none}
+.nt-urls{display:flex;flex-direction:column;gap:4px}
+.nt-url{display:grid;grid-template-columns:1fr auto 20px;align-items:center;gap:8px;min-height:44px;padding:4px 10px;border-radius:10px;background:#eef2fb;color:#1f4fd1;text-decoration:none;font-size:14px}
+.nt-url:active{background:#dfe6f7}
+.nt-url span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nt-url small{font-size:12px;color:#5b6b8c;white-space:nowrap}
+.notes svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nt-url svg{width:18px;height:18px}
+#link-live{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 64px);display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:14px;background:#1f4fd1;color:#fff;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.2);max-width:calc(100vw - 24px)}
+#link-live[hidden]{display:none}
+#link-live span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#link-live button{height:34px;padding:0 14px;border-radius:9px;background:#fff;color:#1f4fd1;font-weight:700}

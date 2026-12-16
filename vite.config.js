@@ -32,8 +32,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // 離線上課也能開 PDF：PDF.js worker、字型對照表、wasm 全部預先快取
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,wasm,bcmap,pfb,ttf,icc}'],
+        // 離線上課也能開 PDF：PDF.js worker、字型對照表、wasm、介面字體全部預先快取
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,wasm,bcmap,pfb,ttf,icc,woff2}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,

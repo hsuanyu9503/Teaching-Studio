@@ -6,6 +6,7 @@ import { fetchFile } from '../sync/sync.js';
 import { paintLayer, paintLive } from '../ink/stroke.js';
 import { paintRuling } from '../editor/pagepaint.js';
 import { fmt } from '../tools/tools.js';
+import { embedUrl } from '../editor/notes.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -18,6 +19,7 @@ export async function openProjector(root) {
     <div id="pj-note" hidden></div>
     <div id="pj-timer" hidden></div>
     <div id="pj-show" hidden></div>
+    <div id="pj-web" hidden><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -96,8 +98,25 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); }, dot);
     showMessage();
+  }
+
+  // ---------- 老師打開的連結：整個畫面內嵌顯示（YouTube 等轉成內嵌播放） ----------
+  let linkId = null;
+  function showLink() {
+    const l = (tree?.on && tree.link) || null;
+    const we = $('pj-web'), fr = we.querySelector('iframe');
+    if (!l || !/^https?:/i.test(l.u || '')) {
+      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; } // 換成空白才會停止影片聲音
+      return;
+    }
+    if (l.id === linkId) return;
+    linkId = l.id;
+    we.querySelector('span').textContent = l.l || l.u;
+    we.querySelector('a').href = l.u;
+    fr.src = embedUrl(l.u);
+    we.hidden = false;
   }
 
   // ---------- 課堂工具：計時器、抽籤、分組 ----------

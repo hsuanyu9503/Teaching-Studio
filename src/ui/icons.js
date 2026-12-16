@@ -12,8 +12,6 @@ export const ICONS = {
   pages: s('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9.5 3.5v17"/><path d="M5.8 7h1.6M5.8 10.5h1.6M5.8 14h1.6"/>'),
   prev: s('<path d="M15 5l-7 7 7 7"/>'),
   next: s('<path d="M9 5l7 7-7 7"/>'),
-  up: s('<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>'),
-  down: s('<path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>'),
   trash: s('<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>'),
   addPage: s('<path d="M14 3.5H7a2 2 0 00-2 2v13a2 2 0 002 2h10a2 2 0 002-2V8.5z"/><path d="M14 3.5v5h5"/><path d="M12 11.5v6M9 14.5h6"/>'),
   plus: s('<path d="M12 5v14M5 12h14"/>'),
@@ -26,4 +24,6 @@ export const ICONS = {
   mask: s('<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 13.5l7-8M8 18.5l12.5-12M14.5 18.5l6-6.5"/>'),
   tools: s('<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2"/><path d="M9.5 3.5h5M12 3.5v2"/>'),
   dots: s('<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>'),
+  note: s('<path d="M5.5 3.5h13a1 1 0 011 1v10.5l-5 5h-9a1 1 0 01-1-1v-14.5a1 1 0 011-1z"/><path d="M14.5 20v-5h5"/><path d="M8.5 8.5h7M8.5 12h4.5"/>'),
+  open: s('<path d="M14 4.5h5.5V10"/><path d="M19.5 4.5L11 13"/><path d="M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/>'),
 };
