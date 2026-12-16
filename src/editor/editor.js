@@ -69,6 +69,7 @@ const TEMPLATE = `
 <div id="txt-pop" hidden role="menu" aria-label="文字方塊樣式"></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
+<div id="area-bar" hidden></div>
 <div id="link-live" hidden><span></span><button id="link-play" hidden>暫停</button><button id="link-close">關閉，回到白板</button></div>
 <button id="b-tools" aria-label="課堂工具：計時、抽籤、分組" title="課堂工具"></button>
 <div id="ring" hidden aria-label="工具轉盤">
@@ -270,7 +271,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   function viewChanged() {
     sceneDirty = liveDirty = true;
     $('zoom').textContent = Math.round(view.k / fitK() * 100) + '%';
-    placeSel(); placeEdit();
+    placeSel(); placeEdit(); placeAreaBar();
     scheduleTile();
   }
   const toWorld = (cx, cy) => [(cx - view.x) / view.k, (cy - view.y) / view.k];
@@ -530,6 +531,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       c.globalAlpha = 1; c.setLineDash([6 / view.k, 5 / view.k]); c.lineWidth = 1.5 / view.k; c.strokeStyle = MASK_COLORS[cur.mask.c]; c.stroke(); c.restore();
     }
     drawTextSel(c);
+    drawArea(c);
     const e = erasing ? erasing.last : hover;
     if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
   }
@@ -562,7 +564,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         if (!any) continue;
         drop(st, op); hit = true;
         let run = [], k = 0;
-        const flush = () => { if (run.length >= 6) { const s = mk(st.t, st.c, st.s, run, st.z + (++k) * 1e-3); strokes.push(s); op.add.push(s); } run = []; };
+        const flush = () => { if (run.length >= 6) { const s = mk(st.t, st.c, st.s, run, st.z + (++k) * 1e-3); if (st.by) s.by = st.by; strokes.push(s); op.add.push(s); } run = []; };
         for (let i = 0; i < n; i++) { if (gone[i]) { flush(); continue; } run.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); if (cut[i]) flush(); }
         flush();
       }
@@ -610,7 +612,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }
   function moved(st, dx, dy) {
     if (st.t === 'text') { const r = st.r; return { ...toData(st), r: [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy].map((v) => +v.toFixed(2)) }; }
-    const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { id: st.id, z: st.z, t: st.t, c: st.c, s: st.s, p }; }
+    const p = st.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(2); p[i + 1] = +(p[i + 1] + dy).toFixed(2); } return { ...toData(st), p }; }
   function selStrokes() { return strokes.filter((s) => sel.ids.has(s.id)); }
   const selMask = () => maskSel && masksOf().find((k) => k.id === maskSel);
   $('s-del').onclick = () => {
@@ -805,6 +807,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     owner.lastPageId = page.id; saveMeta(false);
     sidebar.setCurrent(page.id);
     notes.pageChanged();
+    if (areaMode === 'edit') areaMode = null;
+    placeAreaBar();
     ui();
   }
   /** 帶動畫翻頁：dir = 1 下一頁、-1 上一頁 */
@@ -841,6 +845,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     closePanel(); closePop();
     if (ring) { closeRing(); return; } // 轉盤開著時點其他地方：只關閉轉盤
     if (e.pointerType === 'mouse' && e.button !== 0) { startPan(e); return; }
+    if (areaMode && !areaAct && !touches.size && areaDown(e)) return;
     if (canDraw(e)) {
       if (e.pointerType === 'pen') { penActive = true; touches.clear(); gesture = null; tap = null; }
       if (anim || swipeDx) { finishAnim(); if (swipeDx) { swipeDx = 0; sceneDirty = true; } }
@@ -896,6 +901,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   on(board, 'pointermove', (e) => {
     if (ring && e.pointerId === ring.pid) { ringHover(e.clientX, e.clientY); return; }
+    if (areaAct && e.pointerId === areaAct.pid) { areaAct.to = toWorld(...rel(e)); liveDirty = true; placeAreaBar(); return; }
     if (hold && e.pointerId === hold.pid && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > HOLD_SLOP) cancelHold();
     if (drawing && e.pointerId === drawing.pid) { addPts(e); liveDirty = true; return; }
     if (erasing && e.pointerId === erasing.pid) {
@@ -951,6 +957,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     animateView(settleTarget(), 200);
   }
   function endPointer(e) {
+    if (areaAct && e.pointerId === areaAct.pid) { finishArea(e.type === 'pointerup'); return; }
     if (hold && e.pointerId === hold.pid) cancelHold();
     if (ring && e.pointerId === ring.pid) {
       if (e.pointerType === 'pen') penActive = false;
@@ -1307,6 +1314,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     caster = cast.start(); castUi(); liveDirty = true;
     caster.tool(tools.castState());
     caster.link(null); notes.castChanged();
+    caster.area(null); stuListen(true);
     cloud.schedule(300); // 投影端要從雲端硬碟讀 PDF：確保已上傳
     toast('投影中。在教室電腦打開 Teaching Studio 網址後面加上 #projector', 5000);
   }
@@ -1321,15 +1329,157 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if (!fb.configured()) { toast('還沒設定投影用的 Firebase，請看 docs/FIREBASE_SETUP.md', 5000); return; }
     if (caster) {
       const er = caster.error;
-      const v = await menuDialog({ title: `${er ? (er.denied ? '投影送不出去：Firebase 拒絕寫入（請檢查資料庫規則是否已發布）' : `投影連線中斷，重試中…（${er.message}）`) : '投影中'}\n帳號：${fb.user()?.email || '（未知）'}（教室電腦要登入同一個）\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [{ v: 'stop', label: '停止投影', danger: true }] });
-      if (v === 'stop') { caster.stop(); caster = null; castErr = false; cast.stopWanted(); castUi(); showLink(null); notes.castChanged(); toast('已停止投影'); }
+      const here = stuArea?.pid === page.id;
+      const v = await menuDialog({ title: `${er ? (er.denied ? '投影送不出去：Firebase 拒絕寫入（請檢查資料庫規則是否已發布）' : `投影連線中斷，重試中…（${er.message}）`) : '投影中'}\n帳號：${fb.user()?.email || '（未知）'}（教室電腦要登入同一個）\n教室電腦打開：${location.origin}${location.pathname}#projector`, items: [
+        here ? { v: 'area-off', label: '關閉學生書寫區' } : { v: 'area', label: stuArea ? '在這一頁重新拉出學生書寫區' : '在這一頁拉出學生書寫區' },
+        { v: 'stop', label: '停止投影', danger: true }] });
+      if (!v || closed || !caster) return;
+      if (v === 'area') startArea();
+      if (v === 'area-off') setArea(null);
+      if (v === 'stop') { setArea(null); stuListen(false); caster.stop(); caster = null; castErr = false; cast.stopWanted(); castUi(); showLink(null); notes.castChanged(); toast('已停止投影'); }
       return;
     }
     if (fb.signedIn()) { startCast(); return; }
     // 需要 Google 登入時，必須在點擊當下（不能先 await）開登入視窗
     connectCast(!auth.token());
   };
-  if (cast.wanted() && fb.configured() && fb.signedIn()) { caster = cast.start(); caster.tool(tools.castState()); caster.link(null); }
+  if (cast.wanted() && fb.configured() && fb.signedIn()) { caster = cast.start(); caster.tool(tools.castState()); caster.link(null); caster.area(null); }
+  // ---------- 學生書寫區（投影端觸控螢幕） ----------
+  // 上課投影時，老師在 iPad 拉出一塊範圍（可移動、拖四角改大小、關閉），學生只能在這個範圍裡寫。
+  // 學生的筆畫由投影端寫到 room 的 stu/add，這裡收進本班圖層（標記 by:'s'）、存檔，再刪掉那筆當作確認；
+  // 投影端擦掉的寫到 stu/del。老師在 iPad 上可以像一般筆跡一樣擦掉或留著。
+  let stuArea = null; // {pid, r:[x0,y0,x1,y1]}
+  let areaMode = null; // 'new'（等老師拖出範圍）| 'edit'（調整中）
+  let areaAct = null; // {pid, kind:'new'|'move'|'nw'|'ne'|'sw'|'se', from, to}
+  const AREA_MIN = 80;
+  function startArea() {
+    if (!lesson) { toast('學生書寫區要在班級上課時使用（學生寫的會存到這個班的紀錄）。請先用左上角的按鈕切換到班級。', 6000); return; }
+    clearSel(); areaMode = 'new'; placeAreaBar(); liveDirty = true;
+  }
+  function setArea(a) {
+    stuArea = a;
+    if (!a) areaMode = null;
+    caster?.area(a);
+    placeAreaBar(); liveDirty = true;
+  }
+  /** 調整中的範圍（拖動時跟著手指） */
+  function areaRect() {
+    const a = areaAct;
+    if (a?.kind === 'new') return maskRect(a.from, a.to);
+    if (!stuArea || stuArea.pid !== page.id) return null;
+    if (!a) return stuArea.r;
+    let [x0, y0, x1, y1] = stuArea.r;
+    const dx = a.to[0] - a.from[0], dy = a.to[1] - a.from[1];
+    if (a.kind === 'move') {
+      const mx = Math.max(-x0, Math.min(page.w - x1, dx)), my = Math.max(-y0, Math.min(page.h - y1, dy));
+      return [x0 + mx, y0 + my, x1 + mx, y1 + my];
+    }
+    if (a.kind.includes('w')) x0 = Math.max(0, Math.min(x1 - AREA_MIN, x0 + dx)); else x1 = Math.min(page.w, Math.max(x0 + AREA_MIN, x1 + dx));
+    if (a.kind.includes('n')) y0 = Math.max(0, Math.min(y1 - AREA_MIN, y0 + dy)); else y1 = Math.min(page.h, Math.max(y0 + AREA_MIN, y1 + dy));
+    return [x0, y0, x1, y1];
+  }
+  function areaDown(e) {
+    const w = toWorld(...rel(e));
+    if (areaMode === 'new') { areaAct = { pid: e.pointerId, kind: 'new', from: w, to: w }; }
+    else {
+      const r = stuArea?.pid === page.id && stuArea.r;
+      if (!r) { areaMode = null; placeAreaBar(); return false; }
+      const sx = (x) => x * view.k + view.x, sy = (y) => y * view.k + view.y;
+      const corner = [['nw', r[0], r[1]], ['ne', r[2], r[1]], ['sw', r[0], r[3]], ['se', r[2], r[3]]].find(([, x, y]) => Math.hypot(e.clientX - sx(x), e.clientY - sy(y)) < 30);
+      if (corner) areaAct = { pid: e.pointerId, kind: corner[0], from: w, to: w };
+      else if (w[0] >= r[0] && w[0] <= r[2] && w[1] >= r[1] && w[1] <= r[3]) areaAct = { pid: e.pointerId, kind: 'move', from: w, to: w };
+      else { areaMode = null; placeAreaBar(); liveDirty = true; return true; } // 點外面：調整完成
+    }
+    board.setPointerCapture(e.pointerId);
+    placeAreaBar(); liveDirty = true;
+    return true;
+  }
+  function finishArea(ok) {
+    const r = ok ? areaRect() : null, kind = areaAct.kind;
+    areaAct = null; liveDirty = true;
+    if (r && kind === 'new') {
+      if ((r[2] - r[0]) * view.k < 40 || (r[3] - r[1]) * view.k < 40) { placeAreaBar(); return; } // 太小：當成點一下，繼續等
+      areaMode = 'edit';
+      setArea({ pid: page.id, r: r.map((x) => +x.toFixed(1)) });
+      toast('學生現在可以在投影端的綠色框裡書寫。拖框可以移動、拖四角可以改大小，點框外面完成。', 5000);
+      return;
+    }
+    if (r) setArea({ pid: stuArea.pid, r: r.map((x) => +x.toFixed(1)) });
+    placeAreaBar();
+  }
+  function drawArea(c) {
+    const r = areaRect(); if (!r) return;
+    const k = view.k, edit = areaMode === 'edit' || areaAct?.kind === 'new';
+    c.save();
+    rrect(c, r[0], r[1], r[2] - r[0], r[3] - r[1], 8 / k);
+    c.fillStyle = 'rgba(27,138,58,.06)'; c.fill();
+    c.setLineDash([9 / k, 6 / k]); c.lineWidth = 2.5 / k; c.strokeStyle = '#1b8a3a'; c.stroke();
+    if (edit && areaAct?.kind !== 'new') {
+      c.setLineDash([]);
+      for (const [x, y] of [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]) { c.beginPath(); c.arc(x, y, 9 / k, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 3 / k; c.stroke(); }
+    }
+    c.restore();
+  }
+  const areaBar = $('area-bar');
+  function placeAreaBar() {
+    if (areaMode === 'new' && !areaAct) {
+      areaBar.innerHTML = '<span>用筆或手指在頁面上拖出學生書寫區</span><button data-a="cancel">取消</button>';
+      areaBar.hidden = false;
+      const br = bar.getBoundingClientRect();
+      areaBar.style.left = Math.max(8, (W - areaBar.offsetWidth) / 2) + 'px'; areaBar.style.top = br.bottom + 10 + 'px';
+      return;
+    }
+    const r = !areaAct && stuArea?.pid === page.id && stuArea.r;
+    if (!r || swipeDx) { areaBar.hidden = true; return; }
+    areaBar.innerHTML = `<span>學生書寫區</span>${areaMode === 'edit' ? '<button class="main" data-a="done">完成</button>' : '<button data-a="edit">調整</button>'}<button data-a="off">關閉</button>`;
+    areaBar.hidden = false;
+    const x = r[0] * view.k + view.x, y = r[1] * view.k + view.y, h = areaBar.offsetHeight;
+    areaBar.style.left = Math.max(8, Math.min(W - areaBar.offsetWidth - 8, x)) + 'px';
+    const top = bar.getBoundingClientRect().bottom + 6;
+    areaBar.style.top = Math.max(top, y - h - 8) + 'px';
+  }
+  on(areaBar, 'pointerdown', (e) => e.stopPropagation());
+  on(areaBar, 'click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const a = b.dataset.a;
+    if (a === 'cancel' || a === 'done') areaMode = null;
+    if (a === 'edit') { clearSel(); areaMode = 'edit'; }
+    if (a === 'off') { setArea(null); toast('已關閉學生書寫區（學生寫的內容會留著）'); }
+    placeAreaBar(); liveDirty = true;
+  });
+  // 收學生筆跡
+  let stuConn = null;
+  function stuListen(on1) {
+    if (!on1) { stuConn?.close(); stuConn = null; return; }
+    if (!lesson || stuConn || !caster) return;
+    stuConn = fb.listen((t) => ingest(t), null, 'stu');
+  }
+  function ingest(t) {
+    if (!caster || closed) return;
+    const ack = {};
+    const touched = new Set();
+    const mp = layerMaps.get(LAYER);
+    for (const [id, s] of Object.entries(t?.add || {})) {
+      ack[`stu/add/${id}`] = null;
+      if (!s?.p?.length || !pages.some((p) => p.id === s.pid)) continue;
+      const a = mp.get(s.pid) || [];
+      if (a.some((x) => x.id === id)) continue;
+      seeZ(s.z);
+      mp.set(s.pid, [...a, { id, z: s.z, t: 'pen', c: s.c, s: s.s, p: s.p, by: 's' }].sort((x, y) => x.z - y.z));
+      touched.add(s.pid);
+    }
+    for (const [id, pid] of Object.entries(t?.del || {})) {
+      ack[`stu/del/${id}`] = null;
+      const a = mp.get(pid);
+      if (!a?.some((x) => x.id === id && x.by === 's')) continue;
+      mp.set(pid, a.filter((x) => x.id !== id));
+      touched.add(pid);
+    }
+    for (const pid of touched) { markDirty(pid, 'ink'); sidebar.invalidate(pid); }
+    if (touched.size) { if (act === 'ink') bindPage(); if (sel) { sel.ids = new Set(strokes.filter((x) => sel.ids.has(x.id)).map((x) => x.id)); if (!sel.ids.size) sel = null; else sel.box = selBox(); } sceneDirty = liveDirty = true; }
+    if (Object.keys(ack).length) caster.write(ack);
+  }
+  if (caster) stuListen(true);
   // ---------- 備註（網址可以在投影端打開） ----------
   const notes = createNotes({
     root, btn: $('b-note'),
@@ -1656,6 +1806,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     sidebar.destroy();
     offTools(); toolPanel.destroy();
     if (liveLink) caster?.link(null);
+    if (stuArea) caster?.area(null);
+    stuListen(false);
     notes.destroy();
     clearThumbCache();
     freeCanvas(scene); freeCanvas(live);
