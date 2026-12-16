@@ -24,5 +24,6 @@ export const ICONS = {
   cast: s('<rect x="3" y="4.5" width="18" height="12" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/>'),
   eye: s('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
   mask: s('<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 13.5l7-8M8 18.5l12.5-12M14.5 18.5l6-6.5"/>'),
+  tools: s('<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2"/><path d="M9.5 3.5h5M12 3.5v2"/>'),
   dots: s('<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>'),
 };

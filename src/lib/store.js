@@ -157,6 +157,16 @@ export async function createClass(name) {
   await db.put('classes', c);
   return c;
 }
+/**
+ * 班級的學生名單與課堂工具狀態（跟著班級紀錄同步）：
+ *   roster: [{n, name}]           座號＋姓名
+ *   absent: {d:'YYYY-MM-DD', n:[]} 今天缺席的座號（換一天自動清空）
+ *   picked: [n]                   這一輪抽過的座號
+ */
+export async function saveClass(c, touch = true) {
+  if (touch) c.updatedAt = Date.now();
+  await db.put('classes', c);
+}
 export async function renameClass(id, name) {
   const c = await db.get('classes', id);
   if (!c) return;

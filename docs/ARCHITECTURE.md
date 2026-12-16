@@ -34,6 +34,7 @@ src/live/fb.js             Firebase 登入（REST）、Realtime Database 寫入�
 src/live/cast.js           老師端：把目前頁面的差異送到投影端
 src/live/config.js         Firebase 設定（設定見 docs/FIREBASE_SETUP.md）
 src/projector/projector.js 投影端畫面（#projector）
+src/tools/tools.js         課堂工具：計時器／碼表、抽籤、分組、學生名單
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -94,7 +95,8 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 ### 老師專用筆跡與遮罩
 
 - 工具列的眼睛按鈕切換「老師專用」：開啟時原子筆、螢光筆、橡皮擦、套索都只作用在老師專用圖層，
-  頁面外圍出現紫色虛線框。平常老師專用筆跡以半透明顯示，提醒這些投影看不到。
+  頁面外圍出現紫色虛線框。顯示方式（保留原本顏色）：平常老師專用筆跡約 30% 不透明度並加一圈紫色光暈，
+  一眼就知道投影看不到；開啟老師專用時反過來，一般筆跡變淡（40%）、老師專用筆跡清楚顯示，光暈變淺。
 - 遮罩工具：備課時拖空白處畫新遮罩、拖遮罩移動、點遮罩選取（掀開預覽／標籤／刪除，工具列可換顏色）。
   建立、移動、改色、刪除都可以復原。
 - 掀開／蓋回：手指點一下遮罩（任何工具），或用遮罩工具點。上課時的掀開狀態存在 `lessons.open = { <maskId>: 1 }`，
@@ -105,8 +107,13 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 ### `classes`：班級（keyPath `id`，v2 新增）
 
 ```js
-{ id, name, createdAt, updatedAt }
+{ id, name, createdAt, updatedAt,
+  roster: [{ n, name }],              // 學生名單（n = 座號）
+  absent: { d: 'YYYY-MM-DD', n: [] }, // 今天缺席的座號（換日自動失效）
+  picked: [n] }                       // 輪流抽：這一輪已抽過的座號
 ```
+
+名單、缺席、抽過的人都會跟著班級同步到雲端硬碟。
 
 ### `lessons`：上課紀錄（keyPath `id`，index `materialId`、`classId`，v2 新增）
 
@@ -183,6 +190,8 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
+  tool: { timer: { m, run, ms, done } | null,   課堂工具（沒有在用時為 null）
+          show: { k:'pick', id, who, pool } | { k:'groups', id, groups } | null }
   ```
 
 - 老師端在編輯畫面的每一幀比對「已送出」與目前狀態，只送差異：換頁送整頁、之後只送新增／刪除的筆畫
@@ -191,6 +200,17 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 投影端：PDF 從本機（IndexedDB）讀，沒有就從雲端硬碟下載那一個 `f-<id>.pdf`（不同步整個教材庫）。
   老師放大時投影端跟著顯示同一範圍，PDF 重新算繪成清晰的點陣圖。全螢幕、游標自動隱藏、Wake Lock 防止休眠。
 - 老師專用筆跡完全不送（切到老師專用時，正在畫的筆畫也不送）。
+
+## 課堂工具（`src/tools/tools.js`）
+
+- 右下角「工具」按鈕開面板，分「計時／抽籤／分組」三頁；備課時可選班級，上課時固定是這一班。
+- 計時：倒數（1／3／5／10 分鐘、±1 分鐘）或碼表；時間到 iPad 嗶聲＋震動。計時狀態在模組裡，離開書寫畫面也繼續跑。
+  投影端以收到時間為基準自己數，不需要每秒傳資料；最後 10 秒變紅，時間到顯示「時間到」。
+- 學生名單：班級選單「學生名單」或工具面板貼上，一行一位；開頭是數字就當座號，否則依序編號。
+- 抽籤：「輪流抽」這一輪抽過的不再抽，全班抽完自動開新一輪；「每次隨機」每次從全部人抽。缺席的同學不會被抽到。
+  投影端名字快速輪轉後停在抽中的人。
+- 分組：指定組數或每組人數，隨機分配（扣掉缺席），每組依座號排列，投影端顯示所有組別。
+- 抽籤與分組結果用「收起投影畫面」關掉；計時器按「重設」才消失。
 
 ## 匯出 PDF
 
@@ -220,12 +240,6 @@ files/<id>.pdf  PDF 原檔
   可存到「檔案」、iCloud、Google 雲端硬碟或 AirDrop；不支援分享檔案的瀏覽器改用下載。
 - 上次備份時間存在 `localStorage['ts-last-backup']`，顯示在教材庫底部。
 - 讀取器也支援 deflate 壓縮的 zip（`DecompressionStream`），之後若改成壓縮格式仍能讀舊檔。
-
-## 之後的擴充（本次未實作，但資料結構已預留）
-
-| 功能 | 規劃 |
-| --- | --- |
-| 課堂工具 | 計時器、抽籤、分組：獨立模組，資料（學生名單）掛在 `classes`。 |
 
 ## 繪製與效能
 

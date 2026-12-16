@@ -11,6 +11,8 @@
 //           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
+//   tool: { timer: {m, run, ms, done} | null,  課堂工具：計時器（ms = 送出當下的剩餘／經過時間）
+//           show: {k:'pick', id, who, pool} | {k:'groups', id, groups} | null } | null
 //   ts }
 import * as fb from './fb.js';
 import { toData } from '../ink/stroke.js';
@@ -94,8 +96,10 @@ export function createCaster() {
       if (vk !== viewKey && t - viewT > 120) { up.view = st.view ? st.view.map((x) => Math.round(x)) : null; viewKey = vk; viewT = t; }
       if (Object.keys(up).length) w.update(up);
     },
+    /** 課堂工具（計時器、抽籤、分組結果） */
+    tool(st) { w.update({ tool: st && (st.timer || st.show) ? st : null }); },
     /** 停止投影：投影端回到等待畫面 */
-    stop() { w.update({ on: false, page: null, live: null, view: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
+    stop() { w.update({ on: false, page: null, live: null, view: null, tool: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
   };
 }
 
