@@ -49,23 +49,18 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 
 /* 頁面縮圖側欄 */
 #side{position:fixed;z-index:4;left:calc(env(safe-area-inset-left) + 10px);top:calc(env(safe-area-inset-top) + 72px);bottom:calc(env(safe-area-inset-bottom) + 10px);width:164px;display:flex;flex-direction:column;background:var(--bar);border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.14),0 0 0 1px var(--line);overflow:hidden}
-#thumbs{flex:1;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:none;padding:12px 22px 16px 10px;display:flex;flex-direction:column;gap:14px}
-#thumbs::-webkit-scrollbar{display:none}
-.th-track{position:absolute;right:0;top:8px;bottom:56px;width:22px;touch-action:none;cursor:pointer}
-.th-track[hidden]{display:none}
-.th-track::before{content:"";position:absolute;right:7px;top:0;bottom:0;width:4px;border-radius:2px;background:var(--line)}
-.th-knob{position:absolute;right:4px;top:0;width:10px;border-radius:5px;background:#9aa7b1}
-.th-track.on .th-knob{background:var(--acc)}
+#thumbs{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px}
+#thumbs.sorting{touch-action:none}
 .th{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;border-radius:8px;-webkit-touch-callout:none}
 .th-img{width:100%;background:#fff;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.18);overflow:hidden}
 .th-img img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
 .th-n{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
 .th.on .th-img{box-shadow:0 0 0 3px var(--acc)}
 .th.on .th-n{color:var(--acc);font-weight:600}
-.th.dragging{z-index:2;opacity:.85;transition:none}
+.th.shift{transition:transform .18s ease}
+.th.dragging{z-index:2;transition:none}
+.th.dragging .th-n{opacity:0}
 .th.dragging .th-img{box-shadow:0 10px 24px rgba(0,0,0,.3),0 0 0 3px var(--acc)}
-.th.drop-before::before,.th.drop-after::after{content:"";position:absolute;left:-6px;right:-6px;height:3px;border-radius:2px;background:var(--acc)}
-.th.drop-before::before{top:-9px}.th.drop-after::after{bottom:-9px}
 /* 備課／上課切換 */
 #bar .ctx{font-size:14px;font-weight:600;padding:0 12px;max-width:9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:44px;background:var(--line)}
 #bar .ctx.ctx-lesson{background:#1b8a3a;color:#fff}

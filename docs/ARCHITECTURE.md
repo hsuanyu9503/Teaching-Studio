@@ -20,7 +20,7 @@ src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
 src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freehand 參數、螢光筆 multiply）
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
-src/editor/sidebar.js      頁面縮圖側欄：跳頁、按住拖曳排序、右側捲動條
+src/editor/sidebar.js      頁面縮圖側欄：跳頁、手指滑動捲動、按住 0.3 秒浮起後拖曳排序（其他縮圖即時讓位、邊緣自動捲動）
 src/editor/notes.js        每頁備註；備註裡的網址點一下打開（投影中在投影端打開）
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
 src/library/library.js     教材庫：匯入 PDF、新增空白筆記、重新命名、刪除、匯出 PDF、備份／還原
