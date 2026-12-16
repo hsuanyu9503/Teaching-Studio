@@ -31,7 +31,7 @@ export async function openLibrary(root, hooks) {
     </div>
   </header>
   <main id="l-grid" class="lib-grid" aria-live="polite"></main>
-  <p class="lib-foot">備課檔存在這台裝置的瀏覽器裡。請把 Teaching Studio 加到主畫面使用，資料才不會被 Safari 自動清除，並定期按「備份」把備份檔存到「檔案」或雲端。<span id="l-last"></span></p>`;
+  <p class="lib-foot">備課檔存在這台裝置的瀏覽器裡。請把 Teaching Studio 加到主畫面使用，資料才不會被 Safari 自動清除，並定期按「備份」把備份檔存到「檔案」或雲端。<span id="l-last"></span> <a href="privacy.html">隱私權政策</a></p>`;
   const grid = root.querySelector('#l-grid');
   const urls = [];
   let closed = false;

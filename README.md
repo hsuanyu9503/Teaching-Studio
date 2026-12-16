@@ -15,6 +15,7 @@
 - 備課範本 + 班級上課紀錄：每班筆跡分開，上課加的頁只屬於該班，可「存回範本」
 - 匯出 PDF：原檔頁面保持向量、筆跡以向量疊上；可匯出範本或某班的上課紀錄
 - Google 雲端硬碟同步（隱藏的應用程式資料夾），多台裝置自動合併；設定見 [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md)
+- 隱私權政策：[privacy.html](https://hsuanyu9503.github.io/Teaching-Studio/privacy.html)（`public/privacy.html`，教材庫下方有連結）
 - 投影端：教室電腦打開 `#projector`，即時顯示 iPad 目前的頁面與筆跡（Firebase）；設定見 [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)
 - 老師專用筆跡（眼睛按鈕）：只有 iPad 看得到，投影與匯出都不會出現；平常顯示為淡色＋紫色光暈
 - 文字方塊：字級、顏色、外框或便利貼底色；可拖移、改寬度；切到老師專用時建立的文字方塊投影端看不到

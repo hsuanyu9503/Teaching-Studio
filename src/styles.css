@@ -334,3 +334,4 @@ body.pj-on #toast{display:none}
 #area-bar[hidden]{display:none}
 #area-bar button{height:34px;min-width:0;padding:0 12px;border-radius:9px;background:rgba(255,255,255,.2);color:#fff;font-size:14px}
 #area-bar button.main{background:#fff;color:#1b8a3a;font-weight:700}
+.lib-foot a{color:inherit;text-decoration:underline;margin-left:6px;white-space:nowrap}
