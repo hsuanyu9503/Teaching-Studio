@@ -199,7 +199,16 @@ body.pj-on #toast{display:none}
 .tl-time{font-size:56px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:1px;line-height:1.1}
 .tl-time.done{color:#d62828}
 .tl-mode{align-self:center}
-.tl-chips{display:grid;grid-template-columns:repeat(4,1.25fr) repeat(2,1fr);gap:5px}
+.tl-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tl-wheel{position:relative;display:flex;justify-content:center;gap:4px;height:200px;-webkit-mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent);mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent)}
+.tl-band{position:absolute;left:8px;right:8px;top:80px;height:40px;border-radius:10px;background:var(--line);pointer-events:none}
+.tl-colw{position:relative;display:flex;align-items:center}
+.tl-col{position:relative;width:76px;height:200px;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none;padding:80px 0;box-sizing:border-box;perspective:420px;outline:none}
+.tl-col::-webkit-scrollbar{display:none}
+.tl-it{height:40px;line-height:40px;text-align:center;font-size:26px;font-variant-numeric:tabular-nums;scroll-snap-align:center;color:var(--mute);cursor:pointer;transform-origin:50% 50%}
+.tl-it.sel{color:var(--ink);font-weight:700}
+.tl-unit{width:28px;font-size:16px;font-weight:600;color:var(--ink)}
+.tl-row .btn:disabled{opacity:.4}
 .tl-chips button{height:40px;padding:0;white-space:nowrap;border-radius:10px;background:var(--line);font-size:15px}
 .tl-row{display:flex;gap:8px}
 .tl-row .btn{flex:1;height:48px;font-size:17px;justify-content:center;text-align:center}

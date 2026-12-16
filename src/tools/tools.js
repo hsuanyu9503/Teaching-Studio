@@ -62,7 +62,7 @@ const rnd = (n) => { const a = new Uint32Array(1); crypto.getRandomValues(a); re
 function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
 // ---------- 狀態 ----------
-const timer = { mode: 'down', run: false, ms: prefs.setMs, set: prefs.setMs, t0: 0, done: false };
+const timer = { run: false, ms: prefs.setMs, set: prefs.setMs, t0: 0, done: false };
 let show = null; // 投影端目前顯示的抽籤／分組結果
 let lastPick = null; // {who, cls}
 let groups = null; // {list:[[label]], cls}
@@ -74,19 +74,19 @@ function emit() { const st = castState(); for (const f of listeners) f(st); }
 
 function timerNow() {
   if (!timer.run) return timer.ms;
-  const d = performance.now() - timer.t0;
-  return timer.mode === 'down' ? Math.max(0, timer.ms - d) : timer.ms + d;
+  return Math.max(0, timer.ms - (performance.now() - timer.t0));
 }
-const timerActive = () => timer.run || timer.done || timer.ms !== (timer.mode === 'down' ? timer.set : 0);
+/** 已經開始（計時中、暫停中或時間到）；否則面板顯示轉盤 */
+const timerActive = () => timer.run || timer.done || timer.ms !== timer.set;
 /** 送到投影端的內容 */
 export function castState() {
   return {
-    timer: timerActive() ? { m: timer.mode, run: timer.run, ms: Math.round(timerNow()), done: timer.done } : null,
+    timer: timerActive() ? { run: timer.run, ms: Math.round(timerNow()), done: timer.done } : null,
     show,
   };
 }
-export const fmt = (ms, up) => {
-  const s = up ? Math.floor(ms / 1000) : Math.ceil(ms / 1000);
+export const fmt = (ms) => {
+  const s = Math.ceil(ms / 1000);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m).padStart(2, '0')) + ':' + String(x).padStart(2, '0');
 };
@@ -106,7 +106,7 @@ function beep() {
 }
 let tickT = 0;
 function tick() {
-  if (timer.run && timer.mode === 'down' && timerNow() <= 0) {
+  if (timer.run && timerNow() <= 0) {
     timer.run = false; timer.ms = 0; timer.done = true;
     beep(); emit();
     if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
@@ -119,24 +119,64 @@ function timerToggle() {
   unlockAudio();
   if (timer.run) { timer.ms = timerNow(); timer.run = false; }
   else {
-    if (timer.mode === 'down' && timer.ms <= 0) timer.ms = timer.set;
+    if (timer.ms <= 0) timer.ms = timer.set;
+    if (timer.ms <= 0) return;
     timer.done = false; timer.run = true; timer.t0 = performance.now(); startTick();
   }
   emit(); ui?.update();
 }
-function timerReset() { timer.run = false; timer.done = false; timer.ms = timer.mode === 'down' ? timer.set : 0; emit(); ui?.update(); }
+function timerReset() { timer.run = false; timer.done = false; timer.ms = timer.set; emit(); ui?.update(); }
+/** 轉盤或快捷鍵設定時間（只在還沒開始時） */
 function timerSet(ms) {
-  ms = Math.max(10000, Math.min(99 * 60000, ms));
-  timer.set = ms; prefs.setMs = ms; savePrefs();
-  timer.ms = ms; timer.done = false;
-  if (timer.run) timer.t0 = performance.now(); // 計時中按了別的時間：從新的時間重新倒數
-  emit(); ui?.update();
+  ms = Math.max(0, Math.min(WMAX * 60000 + 55000, ms));
+  timer.set = timer.ms = ms; timer.done = false;
+  prefs.setMs = ms; savePrefs();
 }
-function timerAdd(ms) {
-  if (timer.run) { timer.ms = Math.max(0, timerNow() + ms); timer.t0 = performance.now(); emit(); ui?.update(); return; }
-  timerSet((timer.done ? timer.set : timer.ms) + ms);
+
+// ---------- 時間轉盤 ----------
+const WMAX = 90; // 分鐘最大值
+const WSTEP = 5; // 秒的間隔
+const ROW = 40; // 每一格高度（與 CSS 一致）
+const pad2 = (n) => String(n).padStart(2, '0');
+const wheelCol = (col, vals, unit) => `<div class="tl-colw"><div class="tl-col" data-col="${col}" tabindex="0" aria-label="${unit}">${vals.map((v) => `<div class="tl-it" data-v="${v}">${pad2(v)}</div>`).join('')}</div><span class="tl-unit">${unit}</span></div>`;
+const wheelHtml = () => `<div class="tl-wheel"><div class="tl-band"></div>${wheelCol('m', Array.from({ length: WMAX + 1 }, (_, i) => i), '分')}${wheelCol('s', Array.from({ length: 60 / WSTEP }, (_, i) => i * WSTEP), '秒')}</div>`;
+/** 讓轉盤停在目前設定的時間，並接上滑動事件 */
+function bindWheel(el, onSet) {
+  const cols = [...el.querySelectorAll('.tl-col')];
+  if (!cols.length) return;
+  const idx = (c) => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / ROW)));
+  const shade = (c) => {
+    const mid = c.scrollTop / ROW;
+    [...c.children].forEach((it, i) => {
+      const d = Math.max(-2.6, Math.min(2.6, i - mid));
+      it.style.transform = `rotateX(${-d * 22}deg) scale(${1 - Math.abs(d) * 0.06})`;
+      it.style.opacity = String(Math.max(0.15, 1 - Math.abs(d) * 0.32));
+      it.classList.toggle('sel', Math.abs(d) < 0.5);
+    });
+  };
+  const read = () => { const [m, s] = cols.map((c) => +c.children[idx(c)].dataset.v); return m * 60000 + s * 1000; };
+  const place = (ms, smooth) => {
+    const m = Math.min(WMAX, Math.floor(ms / 60000)), s = Math.round((ms % 60000) / 1000 / WSTEP);
+    cols[0].scrollTo({ top: m * ROW, behavior: smooth ? 'smooth' : 'auto' });
+    cols[1].scrollTo({ top: Math.min(s, 60 / WSTEP - 1) * ROW, behavior: smooth ? 'smooth' : 'auto' });
+    if (!smooth) cols.forEach(shade);
+  };
+  for (const c of cols) {
+    let raf = 0, t = 0;
+    c.addEventListener('scroll', () => {
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; shade(c); });
+      clearTimeout(t); t = setTimeout(() => onSet(read()), 120);
+    }, { passive: true });
+    // 點一格：轉到那一格
+    c.addEventListener('click', (e) => { const it = e.target.closest('.tl-it'); if (it) c.scrollTo({ top: [...c.children].indexOf(it) * ROW, behavior: 'smooth' }); });
+    c.addEventListener('keydown', (e) => {
+      const k = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!k) return;
+      e.preventDefault(); e.stopPropagation(); c.scrollTo({ top: (idx(c) + k) * ROW, behavior: 'smooth' });
+    });
+  }
+  place(timer.set, false);
+  return { place };
 }
-function timerMode(m) { if (timer.mode === m) return; timer.mode = m; timerReset(); }
 
 // ---------- 面板 ----------
 let ui = null;
@@ -165,7 +205,7 @@ export function mount(root, btn, ctx) {
     const active = timerActive();
     btn.classList.toggle('tl-run', timer.run);
     btn.classList.toggle('tl-done', timer.done);
-    btn.innerHTML = active ? `<span class="tl-mini">${fmt(timerNow(), timer.mode === 'up')}</span>` : `${ICONS.tools}<span>工具</span>`;
+    btn.innerHTML = active ? `<span class="tl-mini">${fmt(timerNow())}</span>` : `${ICONS.tools}<span>工具</span>`;
   }
 
   async function render() {
@@ -174,11 +214,13 @@ export function mount(root, btn, ctx) {
     const tab = prefs.tab;
     let h = `<div class="tl-head"><div class="seg tl-tabs">${[['timer', '計時'], ['pick', '抽籤'], ['group', '分組']].map(([v, t]) => `<button data-tab="${v}" class="${tab === v ? 'on' : ''}">${t}</button>`).join('')}</div><button class="tl-x" aria-label="關閉課堂工具">✕</button></div><div class="tl-body">`;
     if (tab === 'timer') {
-      const up = timer.mode === 'up';
-      h += `<div class="tl-time${timer.done ? ' done' : ''}" id="tl-time">${fmt(timerNow(), up)}</div>
-        <div class="seg tl-mode"><button data-tm="down" class="${!up ? 'on' : ''}">倒數</button><button data-tm="up" class="${up ? 'on' : ''}">碼表</button></div>`;
-      if (!up) h += `<div class="tl-chips">${[1, 3, 5, 10].map((m) => `<button data-min="${m}">${m} 分</button>`).join('')}<button data-add="-60000" aria-label="少一分鐘">−1</button><button data-add="60000" aria-label="多一分鐘">+1</button></div>`;
-      h += `<div class="tl-row"><button class="btn btn-main" id="tl-go">${timer.run ? '暫停' : timerActive() && !timer.done ? '繼續' : '開始'}</button><button class="btn" id="tl-reset">重設</button></div>`;
+      if (timerActive()) {
+        h += `<div class="tl-time${timer.done ? ' done' : ''}" id="tl-time">${fmt(timerNow())}</div>
+          <div class="tl-row"><button class="btn btn-main" id="tl-go">${timer.done ? '再一次' : timer.run ? '暫停' : '繼續'}</button><button class="btn" id="tl-reset">重設</button></div>`;
+      } else {
+        h += `${wheelHtml()}<div class="tl-chips">${[1, 3, 5, 10].map((m) => `<button data-min="${m}">${m} 分</button>`).join('')}</div>
+          <div class="tl-row"><button class="btn btn-main" id="tl-go"${timer.set ? '' : ' disabled'}>開始</button></div>`;
+      }
     } else {
       if (!classes.length) {
         h += '<p class="tl-note">還沒有班級。先在班級選單新增班級，再貼上學生名單。</p>';
@@ -213,12 +255,14 @@ export function mount(root, btn, ctx) {
       }
     }
     el.innerHTML = h + '</div>';
+    wheel = bindWheel(el, (ms) => { timerSet(ms); const g = el.querySelector('#tl-go'); if (g) g.disabled = !ms; });
   }
+  let wheel = null;
 
   function update() {
     btnUi();
     const t = el.querySelector('#tl-time');
-    if (t) { t.textContent = fmt(timerNow(), timer.mode === 'up'); t.classList.toggle('done', timer.done); }
+    if (t) { t.textContent = fmt(timerNow()); t.classList.toggle('done', timer.done); }
   }
 
   async function doPick() {
@@ -265,11 +309,9 @@ export function mount(root, btn, ctx) {
     const d = b.dataset;
     if (b.classList.contains('tl-x')) { close(); return; }
     if (d.tab) { prefs.tab = d.tab; view = 'main'; savePrefs(); render(); return; }
-    if (b.id === 'tl-go') { timerToggle(); render(); return; }
+    if (b.id === 'tl-go') { if (timer.done) timerReset(); timerToggle(); render(); return; }
     if (b.id === 'tl-reset') { timerReset(); render(); return; }
-    if (d.tm) { timerMode(d.tm); render(); return; }
-    if (d.min) { timerSet(+d.min * 60000); render(); return; }
-    if (d.add) { timerAdd(+d.add); render(); return; }
+    if (d.min) { timerSet(+d.min * 60000); wheel?.place(timer.set, true); const g = el.querySelector('#tl-go'); if (g) g.disabled = false; return; }
     if (d.pm) { prefs.pickMode = d.pm; savePrefs(); render(); return; }
     if (d.gb) { prefs.groupBy = d.gb; savePrefs(); render(); return; }
     if (d.gn) { prefs.groupN = Math.max(2, Math.min(20, prefs.groupN + +d.gn)); savePrefs(); render(); return; }

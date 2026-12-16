@@ -34,7 +34,7 @@ src/live/fb.js             Firebase 登入（REST）、Realtime Database 寫入�
 src/live/cast.js           老師端：把目前頁面的差異送到投影端
 src/live/config.js         Firebase 設定（設定見 docs/FIREBASE_SETUP.md）
 src/projector/projector.js 投影端畫面（#projector）
-src/tools/tools.js         課堂工具：計時器／碼表、抽籤、分組、學生名單
+src/tools/tools.js         課堂工具：倒數計時、抽籤、分組、學生名單
 src/ui/                    對話框、提示、圖示
 scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 public/pdfjs（建置前自動執行）
 ```
@@ -190,7 +190,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
-  tool: { timer: { m, run, ms, done } | null,   課堂工具（沒有在用時為 null）
+  tool: { timer: { run, ms, done } | null,   課堂工具（沒有在用時為 null）
           show: { k:'pick', id, who, pool } | { k:'groups', id, groups } | null }
   ```
 
@@ -204,7 +204,8 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 ## 課堂工具（`src/tools/tools.js`）
 
 - 右下角「工具」按鈕開面板，分「計時／抽籤／分組」三頁；備課時可選班級，上課時固定是這一班。
-- 計時：倒數（1／3／5／10 分鐘、±1 分鐘）或碼表；時間到 iPad 嗶聲＋震動。計時狀態在模組裡，離開書寫畫面也繼續跑。
+- 計時：倒數計時，用轉盤設定時間（分 0–90、秒以 5 秒為一格，捲動或點一格），也有 1／3／5／10 分鐘快捷鍵；
+  開始後轉盤換成大字時間與暫停／重設。時間到 iPad 嗶聲＋震動。計時狀態在模組裡，離開書寫畫面也繼續跑。
   投影端以收到時間為基準自己數，不需要每秒傳資料；最後 10 秒變紅，時間到顯示「時間到」。
 - 學生名單：班級選單「學生名單」或工具面板貼上，一行一位；開頭是數字就當座號，否則依序編號。
 - 抽籤：「輪流抽」這一輪抽過的不再抽，全班抽完自動開新一輪；「每次隨機」每次從全部人抽。缺席的同學不會被抽到。

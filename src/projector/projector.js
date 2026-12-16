@@ -140,12 +140,12 @@ export async function openProjector(root) {
   function drawTimer() {
     const b = timerBase; if (!b) return;
     const d = b.run ? performance.now() - b.at : 0;
-    const ms = b.m === 'up' ? b.ms + d : Math.max(0, b.ms - d);
+    const ms = Math.max(0, b.ms - d);
     const te = $('pj-timer');
-    const done = b.done || (b.m !== 'up' && b.run && ms <= 0);
-    te.textContent = done ? '時間到' : fmt(ms, b.m === 'up');
+    const done = b.done || (b.run && ms <= 0);
+    te.textContent = done ? '時間到' : fmt(ms);
     te.classList.toggle('done', done);
-    te.classList.toggle('soon', !done && b.m !== 'up' && ms <= 10000);
+    te.classList.toggle('soon', !done && ms <= 10000);
     te.classList.toggle('paused', !b.run && !done);
   }
 
