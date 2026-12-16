@@ -1,7 +1,9 @@
 // 每頁的備註（只有 iPad 看得到，不投影、不匯出）。
 // 資料放在教材的 `note` 圖層（跟著範本、會同步）：每頁一個陣列，裡面最多一筆
-//   { id, z, t:'note', s }   備註文字
-// 備註裡的網址會列在下方，點一下就打開：投影中在投影端打開（iPad 按「關閉」就回到投影畫面），沒有投影時在 iPad 開新分頁。
+//   { id, z, t:'note', s, k:[{ id, u, l }] }   s = 文字備註；k = 網址（u）與顯示名稱（l）
+// 面板分「文字」「網址」兩頁。網址頁貼上網址後變成一個按鈕（只顯示名稱，名稱可以改），
+// 點一下就打開：投影中在投影端打開（iPad 按「關閉」就回到投影畫面），沒有投影時在 iPad 開新分頁。
+// 舊版把網址寫在文字裡：第一次打開時自動整理到網址頁（文字保留不動）。
 import { uid, nextZ } from '../lib/ids.js';
 import { ICONS } from '../ui/icons.js';
 
@@ -10,7 +12,7 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"'，。、「」）]+/gi;
 
 /** 合法的 http(s) 網址才算 */
 const isUrl = (s) => { try { const u = new URL(s); return /^https?:$/.test(u.protocol) && u.hostname.includes('.'); } catch { return false; } };
-/** 網址的顯示名稱（投影端上方會顯示） */
+/** 網址的預設名稱 */
 export function guessLabel(u) {
   try {
     const x = new URL(u), h = x.hostname.replace(/^www\.|^m\./, '');
@@ -20,8 +22,16 @@ export function guessLabel(u) {
     return h;
   } catch { return '連結'; }
 }
-const short = (u) => { try { const x = new URL(u); return (x.hostname.replace(/^www\./, '') + x.pathname + x.search).replace(/\/$/, ''); } catch { return u; } };
 export const urlsIn = (s) => [...new Set((s || '').match(URL_RE) || [])].map((u) => u.replace(/[.,;:!?)]+$/, '')).filter(isUrl);
+/** 使用者貼的網址：沒有 http 的補上 https:// */
+export function normUrl(s) {
+  s = (s || '').trim();
+  if (!s) return null;
+  if (!/^[a-z]+:\/\//i.test(s)) s = 'https://' + s;
+  return isUrl(s) ? s : null;
+}
+/** 這筆備註的網址清單（舊資料沒有 k：從文字裡找出來） */
+export const linksOf = (r) => (!r ? [] : Array.isArray(r.k) ? r.k : urlsIn(r.s).map((u) => ({ id: uid(), u, l: guessLabel(u) })));
 
 /**
  * @param {{
@@ -38,50 +48,111 @@ export function createNotes(o) {
   // 面板上的操作不要傳到書寫區
   for (const t of ['pointerdown', 'touchstart']) panel.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
 
+  let tab = 'text';
+  try { tab = localStorage.getItem('ts-note-tab') === 'link' ? 'link' : 'text'; } catch { /* ignore */ }
   const noteOf = (pid = o.page().id) => o.recs(pid).find((r) => r.t === 'note');
+  /** 寫入這頁的備註（文字或網址），兩樣都空就刪掉 */
+  function put(pid, patch) {
+    const a = o.recs(pid);
+    const i = a.findIndex((r) => r.t === 'note'), old = i >= 0 ? a[i] : null;
+    const n = { id: old?.id || uid(), z: nextZ(), t: 'note', s: old?.s || '', k: linksOf(old), ...patch };
+    n.s = n.s.slice(0, 5000);
+    if (!n.s && !n.k.length) { if (i >= 0) a.splice(i, 1); }
+    else if (old) a[i] = n; // 換新物件：同步時以新的為準
+    else a.push(n);
+    o.save(pid); badge();
+  }
 
   let textT = 0, textPid = null;
   function flushText() {
     clearTimeout(textT);
     const ta = panel.querySelector('.nt-text');
     if (!ta || !textPid) return;
-    const a = o.recs(textPid), s = ta.value.replace(/\s+$/, '');
-    const i = a.findIndex((r) => r.t === 'note'), old = i >= 0 ? a[i] : null;
-    if ((old?.s || '') === s) return;
-    if (!s) a.splice(i, 1);
-    else if (old) a[i] = { ...old, s: s.slice(0, 5000), z: nextZ() }; // 換新物件：同步時以新的為準
-    else a.push({ id: uid(), z: nextZ(), t: 'note', s: s.slice(0, 5000) });
-    o.save(textPid); badge();
+    const s = ta.value.replace(/\s+$/, '');
+    if ((noteOf(textPid)?.s || '') === s) return;
+    put(textPid, { s });
   }
-  function renderUrls() {
+  let editing = null; // 正在改名稱的網址 id
+  function renderLinks() {
     const box = panel.querySelector('.nt-urls'); if (!box) return;
-    const us = urlsIn(panel.querySelector('.nt-text').value);
-    // 網址沒變就不要重畫（失去焦點時重畫會吃掉正要按下去的按鈕）
-    const key = us.join('\n') + '|' + o.casting();
-    if (box.dataset.key === key) return;
-    box.dataset.key = key;
-    const where = o.casting() ? '在投影端打開' : '在 iPad 打開';
-    box.innerHTML = us.map((u) => `<a class="nt-url" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}"><span>${esc(short(u))}</span><small>${where}</small>${ICONS.open}</a>`).join('');
+    const ls = linksOf(noteOf());
+    const where = o.casting() ? '投影端打開' : '';
+    box.innerHTML = ls.length ? ls.map((k) => editing === k.id
+      ? `<form class="nt-row nt-edit" data-id="${esc(k.id)}"><input class="nt-name" value="${esc(k.l)}" maxlength="60" enterkeyhint="done" aria-label="名稱"><button class="nt-ok">完成</button></form>`
+      : `<div class="nt-row" data-id="${esc(k.id)}"><a class="nt-url" href="${esc(k.u)}" target="_blank" rel="noopener" title="${esc(k.u)}"><span>${esc(k.l || guessLabel(k.u))}</span>${where ? `<small>${where}</small>` : ''}${ICONS.open}</a>`
+        + `<button class="nt-ic" data-a="rename" aria-label="改名稱" title="改名稱">${ICONS.pen}</button><button class="nt-ic" data-a="del" aria-label="刪除網址" title="刪除">${ICONS.trash}</button></div>`).join('')
+      : '<p class="nt-empty">還沒有網址。在下面貼上網址，就會變成可以點的按鈕。</p>';
+    const inp = box.querySelector('.nt-name');
+    if (inp) { inp.focus(); inp.select(); }
   }
   function renderPanel() {
     if (panel.hidden) return;
     textPid = o.page().id;
+    editing = null;
+    // 舊格式（網址寫在文字裡）：整理成網址清單存起來，之後改名稱、刪除才找得到同一筆
+    const r0 = noteOf();
+    if (r0 && !Array.isArray(r0.k) && urlsIn(r0.s).length) put(textPid, {});
+    const r = noteOf(), n = linksOf(r).length;
     panel.innerHTML = `<div class="nt-head"><b>第 ${o.pageNo()} 頁的備註</b><button class="tl-x" data-a="close" aria-label="關閉備註">✕</button></div>
-      <textarea class="nt-text" rows="6" placeholder="寫給自己的提醒、要講的重點、網址…（投影端看不到）">${esc(noteOf()?.s || '')}</textarea>
-      <div class="nt-urls"></div>`;
-    renderUrls();
+      <div class="seg nt-tabs" role="tablist"><button data-tab="text" class="${tab === 'text' ? 'on' : ''}">文字</button><button data-tab="link" class="${tab === 'link' ? 'on' : ''}">網址${n ? ` (${n})` : ''}</button></div>
+      ${tab === 'text'
+    ? `<textarea class="nt-text" rows="6" placeholder="寫給自己的提醒、要講的重點…（投影端看不到）">${esc(r?.s || '')}</textarea>`
+    : `<div class="nt-urls"></div>
+      <form class="nt-add" novalidate><input class="nt-in" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="貼上網址，例如 YouTube 影片" enterkeyhint="done"><button class="btn btn-main">加入</button></form>`}`;
+    if (tab === 'link') renderLinks();
+  }
+  function saveName(form) {
+    const id = form.dataset.id, l = form.querySelector('.nt-name').value.trim();
+    editing = null;
+    const ls = linksOf(noteOf()).map((k) => (k.id === id ? { ...k, l: l || guessLabel(k.u) } : k));
+    put(o.page().id, { k: ls });
+    renderLinks();
   }
   panel.addEventListener('input', (e) => {
     if (!e.target.classList.contains('nt-text')) return;
-    clearTimeout(textT); textT = setTimeout(() => { flushText(); renderUrls(); }, 400);
+    clearTimeout(textT); textT = setTimeout(flushText, 400);
   });
-  panel.addEventListener('focusout', (e) => { if (e.target.classList?.contains('nt-text')) { flushText(); renderUrls(); } });
+  panel.addEventListener('focusout', (e) => {
+    if (e.target.classList?.contains('nt-text')) flushText();
+    // 改名稱時點到別的地方：直接存（點「完成」由 submit 處理）
+    if (e.target.classList?.contains('nt-name') && !e.relatedTarget?.classList?.contains('nt-ok')) { const f = e.target.form; if (f?.isConnected) saveName(f); }
+  });
+  panel.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.classList.contains('nt-edit')) { saveName(f); return; }
+    if (f.classList.contains('nt-add')) {
+      const inp = f.querySelector('.nt-in');
+      // 一次貼好幾個網址也可以
+      const us = urlsIn(inp.value);
+      const list = us.length ? us : [normUrl(inp.value)].filter(Boolean);
+      if (!list.length) { inp.classList.add('bad'); inp.focus(); return; }
+      inp.classList.remove('bad');
+      const ls = linksOf(noteOf()), have = new Set(ls.map((k) => k.u));
+      for (const u of list) if (!have.has(u)) ls.push({ id: uid(), u, l: guessLabel(u) });
+      put(o.page().id, { k: ls });
+      inp.value = '';
+      renderPanel();
+    }
+  });
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('a.nt-url');
     // 投影中：不在 iPad 開，改在投影端打開
-    if (a) { if (o.casting()) { e.preventDefault(); const u = a.getAttribute('href'); o.project({ u, l: guessLabel(u) }); } return; }
+    if (a) {
+      if (o.casting()) { e.preventDefault(); o.project({ u: a.getAttribute('href'), l: a.querySelector('span').textContent }); }
+      return;
+    }
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.tab) {
+      flushText();
+      tab = b.dataset.tab;
+      try { localStorage.setItem('ts-note-tab', tab); } catch { /* ignore */ }
+      renderPanel(); return;
+    }
+    const id = b.closest('.nt-row')?.dataset.id;
     if (b.dataset.a === 'close') close();
+    else if (b.dataset.a === 'rename') { editing = id; renderLinks(); }
+    else if (b.dataset.a === 'del') { put(o.page().id, { k: linksOf(noteOf()).filter((k) => k.id !== id) }); renderPanel(); }
   });
 
   function badge() { o.btn.classList.toggle('has', !!noteOf()); }
@@ -92,8 +163,8 @@ export function createNotes(o) {
   return {
     /** 換頁之後 */
     pageChanged() { flushText(); badge(); renderPanel(); },
-    /** 投影開始／停止：網址旁的「投影」按鈕要跟著出現或消失 */
-    castChanged() { if (!panel.hidden) renderUrls(); },
+    /** 投影開始／停止：網址旁的說明要跟著改 */
+    castChanged() { if (!panel.hidden && tab === 'link' && !editing) renderLinks(); },
     flush: flushText,
     close,
     destroy() { flushText(); panel.remove(); },

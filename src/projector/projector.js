@@ -395,6 +395,8 @@ export async function openProjector(root) {
   actHint();
   wake2();
   addEventListener('resize', resize);
+  const onFont = () => { inkDirty = true; }; // 文字方塊的字形載入後重畫
+  addEventListener('ts-font', onFont);
 
   resize();
   requestAnimationFrame(frame);
@@ -407,7 +409,7 @@ export async function openProjector(root) {
     clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
-    removeEventListener('resize', resize);
+    removeEventListener('resize', resize); removeEventListener('ts-font', onFont);
     document.removeEventListener('fullscreenchange', actHint); delete document.body.dataset.pjLive;
     removeEventListener('message', onYtMsg); removeEventListener('pointerdown', onAct, true); removeEventListener('keydown', onAct, true); ytReset();
     document.removeEventListener('visibilitychange', onVis);

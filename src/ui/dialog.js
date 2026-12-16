@@ -1,6 +1,8 @@
 // 自製對話框與提示。不用 window.confirm/prompt：PWA 與內嵌畫面中常被擋掉，樣式也無法控制。
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+/** 自訂內容的對話框：onReady(wrap, close) 綁定事件，close(v) 關閉並回傳 v */
+export function openDialog(html, onReady) { return open(html, onReady); }
 function open(html, onReady) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
