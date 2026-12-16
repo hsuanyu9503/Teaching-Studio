@@ -192,7 +192,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
-  link: { id, u, l } | null        老師從備註打開的網址（投影端整個畫面內嵌顯示）
+  link: { id, u, l, cmd? } | null  老師從備註打開的網址（投影端整個畫面內嵌顯示；cmd = 影片播放／暫停）
   tool: { timer: { run, ms, done } | null,   課堂工具（沒有在用時為 null）
           show: { k:'pick', id, who, pool } | { k:'groups', id, groups } | null }
   ```
@@ -220,6 +220,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 自動播放：YouTube 內嵌帶 `autoplay=1&enablejsapi=1`。Chrome 要投影頁被點過一次（例如按「全螢幕」）才允許有聲音的自動播放，
   所以投影頁還沒被點過時，下方顯示「點一下這個畫面…」。若 3.5 秒後播放器還沒回報「播放中」（被瀏覽器擋住），
   就用 postMessage 改成靜音播放，並顯示「影片目前靜音，點一下開啟聲音」。
+- YouTube 影片可以從 iPad 暫停／播放：iPad 寫 `link/cmd = { id, a:'pause'|'play', n }`，投影端看到新的 `n` 就用 postMessage 呼叫播放器的 `pauseVideo`／`playVideo`。
 
 ## 課堂工具（`src/tools/tools.js`）
 

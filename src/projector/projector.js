@@ -105,7 +105,7 @@ export async function openProjector(root) {
   }
 
   // ---------- 老師打開的連結：整個畫面內嵌顯示（YouTube 等轉成內嵌播放） ----------
-  let linkId = null;
+  let linkId = null, cmdN = null;
   function showLink() {
     const l = (tree?.on && tree.link) || null;
     const we = $('pj-web'), fr = we.querySelector('iframe');
@@ -113,8 +113,17 @@ export async function openProjector(root) {
       if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); } // 換成空白才會停止影片聲音
       return;
     }
-    if (l.id === linkId) return;
-    linkId = l.id;
+    if (l.id === linkId) {
+      // iPad 按了暫停／播放
+      const c = l.cmd;
+      if (c && c.id === linkId && c.n !== cmdN) {
+        cmdN = c.n;
+        const fr = we.querySelector('iframe');
+        if (c.a === 'pause') ytSend(fr, 'pauseVideo'); else ytSend(fr, 'playVideo');
+      }
+      return;
+    }
+    linkId = l.id; cmdN = l.cmd?.n ?? null;
     we.querySelector('span').textContent = l.l || l.u;
     we.querySelector('a').href = l.u;
     ytReset();

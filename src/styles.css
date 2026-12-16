@@ -280,3 +280,5 @@ body.pj-on #toast{display:none}
 #link-live[hidden]{display:none}
 #link-live span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #link-live button{height:34px;padding:0 14px;border-radius:9px;background:#fff;color:#1f4fd1;font-weight:700}
+#link-live #link-play{background:rgba(255,255,255,.2);color:#fff;min-width:64px}
+#link-live #link-play[hidden]{display:none}

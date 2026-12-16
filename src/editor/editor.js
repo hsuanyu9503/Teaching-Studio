@@ -61,7 +61,7 @@ const TEMPLATE = `
 <div id="selbar"><button id="s-open">掀開</button><button id="s-label">標籤</button><button id="s-copy">複製</button><button id="s-del">刪除</button></div>
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
-<div id="link-live" hidden><span></span><button id="link-close">關閉，回到白板</button></div>
+<div id="link-live" hidden><span></span><button id="link-play" hidden>暫停</button><button id="link-close">關閉，回到白板</button></div>
 <button id="b-tools" aria-label="課堂工具：計時、抽籤、分組" title="課堂工具"></button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
@@ -1145,9 +1145,21 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     caster?.link(l);
     const bar = $('link-live');
     bar.hidden = !l;
+    linkPaused = false;
+    // YouTube 影片可以從 iPad 暫停／播放（其他網站沒辦法從外面控制）
+    $('link-play').hidden = !(l && isVideo(l.u));
+    $('link-play').textContent = '暫停';
     if (l) { bar.querySelector('span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
   }
+  let linkPaused = false, linkCmdN = 0;
+  const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);
   $('link-close').onclick = () => showLink(null);
+  $('link-play').onclick = () => {
+    if (!liveLink || !caster) return;
+    linkPaused = !linkPaused;
+    caster.linkCmd(liveLink.id, linkPaused ? 'pause' : 'play', ++linkCmdN);
+    $('link-play').textContent = linkPaused ? '播放' : '暫停';
+  };
   // ---------- 課堂工具 ----------
   const toolPanel = tools.mount(root, $('b-tools'), { classId: cls?.id || null });
   const offTools = tools.onChange((st) => caster?.tool(st));
