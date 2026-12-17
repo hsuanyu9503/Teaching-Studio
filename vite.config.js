@@ -13,7 +13,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
-      includeAssets: ['icons/*.png', 'icons/icon.svg'],
+      includeAssets: ['icons/*.png'],
       manifest: {
         name: 'Teaching Studio',
         short_name: 'Teaching Studio',
