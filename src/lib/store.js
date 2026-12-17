@@ -230,6 +230,7 @@ export async function getLesson(materialId, classId, create = true) {
   }
   return l || null;
 }
+export const listAllLessons = () => db.getAll('lessons');
 export const lessonsOfMaterial = (materialId) => db.getAllByIndex('lessons', 'materialId', materialId);
 export async function saveLesson(l, touch = true) {
   if (touch) l.updatedAt = Date.now();
