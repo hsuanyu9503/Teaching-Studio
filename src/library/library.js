@@ -31,7 +31,7 @@ export async function openLibrary(root, hooks) {
     </div>
   </header>
   <main id="l-grid" class="lib-grid" aria-live="polite"></main>
-  <footer class="lib-foot"><p>教材存在這台裝置的瀏覽器裡，請加到主畫面使用並定期備份。<span id="l-last"></span><span class="sep">·</span><a href="privacy.html">隱私權政策</a></p><p class="lib-credit">Teaching Studio · Created by 小宇老師</p></footer>`;
+  <footer class="lib-foot"><p>教材存在這台裝置的瀏覽器裡，請加到主畫面使用並定期備份。<span id="l-last"></span><span class="sep">·</span><a href="#projector">教室電腦：開啟投影畫面</a><span class="sep">·</span><a href="privacy.html">隱私權政策</a></p><p class="lib-credit">Teaching Studio · Created by 小宇老師</p></footer>`;
   const grid = root.querySelector('#l-grid');
   const urls = [];
   let closed = false;

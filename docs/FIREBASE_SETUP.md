@@ -47,6 +47,7 @@ Firebase 要加到**之前建立 Google 用戶端 ID 的同一個 Google Cloud �
 
 1. iPad 書寫畫面右上的 **投影** 按鈕（螢幕圖示）→ 第一次會要求 Google 登入 → 按鈕變綠色就是投影中。
 2. 教室電腦用 Chrome / Edge 打開 `https://hsuanyu9503.github.io/Teaching-Studio/#projector`
+   （或打開首頁，點頁尾的「教室電腦：開啟投影畫面」）
    → 「用 Google 帳號登入」（同一個帳號）→ 按右上「全螢幕」。
    這台電腦之後打開會自動連線，不用再登入。
 3. 投影端只顯示頁面與筆跡，跟著老師翻頁、放大；老師寫字時同步顯示。
