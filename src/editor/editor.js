@@ -70,7 +70,11 @@ const TEMPLATE = `
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
 <div id="area-bar" hidden></div>
-<div id="link-live" hidden><span></span><button id="link-play" hidden>暫停</button><button id="link-close">關閉，回到白板</button></div>
+<div id="link-live" hidden><div class="ll-row"><span></span><button id="link-close">關閉，回到白板</button></div><div class="ll-yt" hidden>
+  <button data-y="back" aria-label="倒退 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button><button data-y="play" class="ll-play" aria-label="播放／暫停"></button><button data-y="fwd" aria-label="快轉 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button>
+  <span class="ll-time">0:00</span><input class="ll-seek" type="range" min="0" max="0" step="1" value="0" aria-label="影片進度" disabled><span class="ll-dur">--:--</span>
+  <button data-y="mute" class="ll-mute" aria-label="靜音"></button><input class="ll-vol" type="range" min="0" max="100" step="1" value="100" aria-label="音量">
+  <button data-y="restart" class="ll-txt">從頭</button></div></div>
 <button id="b-tools" aria-label="課堂工具：計時、抽籤、分組" title="課堂工具"></button>
 <div id="ring" hidden aria-label="工具轉盤">
   <svg class="ring-band" aria-hidden="true"><path/></svg>
@@ -1499,21 +1503,76 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     caster?.link(l);
     const bar = $('link-live');
     bar.hidden = !l;
-    linkPaused = false;
-    // YouTube 影片可以從 iPad 暫停／播放（其他網站沒辦法從外面控制）
-    $('link-play').hidden = !(l && isVideo(l.u));
-    $('link-play').textContent = '暫停';
-    if (l) { bar.querySelector('span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
+    // YouTube 影片可以從 iPad 遙控（其他網站沒辦法從外面控制）
+    const video = !!(l && isVideo(l.u));
+    bar.classList.toggle('video', video);
+    ytBar.hidden = !video;
+    ytListen(video);
+    ytSt = video ? { t: 0, d: 0, p: 1, m: 0, v: 100, at: performance.now(), known: false } : null;
+    ytQN = 0; seeking = false;
+    ytRender();
+    if (l) { bar.querySelector('.ll-row span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
+    if (video) notes.close(); // 備註面板會蓋住影片控制列
   }
-  let linkPaused = false, linkCmdN = 0;
   const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);
   $('link-close').onclick = () => showLink(null);
-  $('link-play').onclick = () => {
-    if (!liveLink || !caster) return;
-    linkPaused = !linkPaused;
-    caster.linkCmd(liveLink.id, linkPaused ? 'pause' : 'play', ++linkCmdN);
-    $('link-play').textContent = linkPaused ? '播放' : '暫停';
-  };
+  // ---------- YouTube 遙控：指令寫到 link/q，投影端回報狀態到 link/st ----------
+  const ytBar = $('link-live').querySelector('.ll-yt');
+  const seekEl = ytBar.querySelector('.ll-seek'), volEl = ytBar.querySelector('.ll-vol');
+  let ytSt = null, ytQN = 0, ytConn = null, ytTick = 0, seeking = false, volT = 0;
+  const fmtT = (x) => { x = Math.max(0, Math.floor(x || 0)); const h = Math.floor(x / 3600), m = Math.floor(x / 60) % 60, sec = String(x % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`; };
+  const ytNow = () => { const st = ytSt; if (!st) return 0; const t = st.t + (st.p ? (performance.now() - st.at) / 1000 : 0); return st.d ? Math.min(st.d, t) : t; };
+  function ytListen(on1) {
+    ytConn?.close(); ytConn = null; clearInterval(ytTick); ytTick = 0;
+    if (!on1 || !caster) return;
+    ytConn = fb.listen((st) => {
+      if (!st || !liveLink || st.id !== liveLink.id || !ytSt) return;
+      if ((st.q || 0) < ytQN) return; // 投影端還沒執行到最新的指令：先用 iPad 自己的估計
+      ytSt = { t: +st.t || 0, d: +st.d || 0, p: st.p ? 1 : 0, m: st.m ? 1 : 0, v: st.v ?? 100, at: performance.now(), known: true };
+      ytRender();
+    }, null, 'link/st');
+    ytTick = setInterval(ytRender, 250);
+  }
+  function ytRender() {
+    const st = ytSt; if (!st) return;
+    const play = ytBar.querySelector('.ll-play');
+    play.innerHTML = st.p ? ICONS.pause : ICONS.play; play.setAttribute('aria-label', st.p ? '暫停' : '播放');
+    const mute = ytBar.querySelector('.ll-mute');
+    const silent = st.m || !st.v;
+    mute.innerHTML = silent ? ICONS.muted : ICONS.volume; mute.setAttribute('aria-label', silent ? '開啟聲音' : '靜音'); mute.classList.toggle('on', !!silent);
+    seekEl.disabled = !st.known || !st.d;
+    if (st.d) { seekEl.max = Math.floor(st.d); ytBar.querySelector('.ll-dur').textContent = fmtT(st.d); }
+    if (!seeking) { const t = ytNow(); seekEl.value = Math.floor(t); ytBar.querySelector('.ll-time').textContent = fmtT(t); }
+    if (document.activeElement !== volEl) volEl.value = st.m ? 0 : st.v;
+  }
+  function yq(a, v) {
+    if (!liveLink || !caster || !ytSt) return;
+    caster.linkQ(++ytQN, a, v);
+    // 先在 iPad 上反映，等投影端回報再校正
+    const t = ytNow();
+    if (a === 'play') Object.assign(ytSt, { t, p: 1 });
+    if (a === 'pause') Object.assign(ytSt, { t, p: 0 });
+    if (a === 'seek') ytSt.t = v;
+    if (a === 'restart') Object.assign(ytSt, { t: 0, p: 1 });
+    if (a === 'mute') ytSt.m = 1;
+    if (a === 'unmute') { ytSt.m = 0; if (!ytSt.v) ytSt.v = 50; }
+    if (a === 'vol') Object.assign(ytSt, { v, m: v ? 0 : ytSt.m });
+    ytSt.at = performance.now();
+    ytRender();
+  }
+  on(ytBar, 'click', (e) => {
+    const b = e.target.closest('button[data-y]'); if (!b || !ytSt) return;
+    const y = b.dataset.y, t = ytNow(), d = ytSt.d || Infinity;
+    if (y === 'play') yq(ytSt.p ? 'pause' : 'play');
+    if (y === 'back') yq('seek', Math.max(0, Math.round(t - 10)));
+    if (y === 'fwd') yq('seek', Math.min(d, Math.round(t + 10)));
+    if (y === 'restart') yq('restart');
+    if (y === 'mute') { if (ytSt.m || !ytSt.v) { yq('unmute'); if (!ytSt.v || ytSt.v < 5) yq('vol', 50); } else yq('mute'); }
+  });
+  on(seekEl, 'input', () => { seeking = true; ytBar.querySelector('.ll-time').textContent = fmtT(+seekEl.value); });
+  on(seekEl, 'change', () => { seeking = false; yq('seek', +seekEl.value); });
+  on(volEl, 'input', () => { clearTimeout(volT); volT = setTimeout(() => yq('vol', +volEl.value), 150); });
+  on(volEl, 'change', () => { clearTimeout(volT); yq('vol', +volEl.value); volEl.blur(); });
   // ---------- 課堂工具 ----------
   const toolPanel = tools.mount(root, $('b-tools'), { classId: cls?.id || null });
   const offTools = tools.onChange((st) => caster?.tool(st));
@@ -1806,6 +1865,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     sidebar.destroy();
     offTools(); toolPanel.destroy();
     if (liveLink) caster?.link(null);
+    ytListen(false);
     if (stuArea) caster?.area(null);
     stuListen(false);
     notes.destroy();
