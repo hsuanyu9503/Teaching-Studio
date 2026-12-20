@@ -390,11 +390,11 @@ body.pj-on #toast{display:none}
 .lib-selbar{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;align-items:center;gap:8px;padding:8px 8px 8px 18px;border-radius:16px;background:var(--bar);box-shadow:0 10px 32px rgba(0,0,0,.25),0 0 0 1px var(--line);max-width:calc(100vw - 24px)}
 .lib-selbar[hidden]{display:none}
 .lib-selbar #l-selcount{font-weight:600;white-space:nowrap;margin-right:6px;min-width:5.5em}
-.lib-selbar .btn{height:40px;padding:0 14px}
+.lib-selbar .btn{height:40px;padding:0 14px;white-space:nowrap;flex:none}
 .lib-selbar .btn:disabled{opacity:.4}
 .lib-selbar .btn svg{width:18px;height:18px}
 .library.selecting{padding-bottom:calc(env(safe-area-inset-bottom) + 96px)}
-@media (max-width:600px){.lib-selbar .btn span{display:none}}
+@media (max-width:600px){.lib-selbar .btn span{display:none}.lib-selbar{gap:6px;padding-left:14px}.lib-selbar .btn{padding:0 11px}.lib-selbar #l-selcount{min-width:0;margin-right:2px}}
 /* 列表檢視 */
 .lib-grid.list{display:flex;flex-direction:column;gap:0;background:var(--bar);border-radius:14px;box-shadow:0 0 0 1px var(--line);overflow:hidden}
 .card.row{flex-direction:row;align-items:center;gap:0;padding:0 8px 0 0;border-top:1px solid var(--line)}
