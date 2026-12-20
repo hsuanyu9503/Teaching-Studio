@@ -11,6 +11,14 @@
 //           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
+//   tool: { timer: {run, ms, done} | null,  課堂工具：倒數計時（ms = 送出當下的剩餘時間）
+//           show: {k:'pick', id, who, pool} | {k:'groups', id, groups} | null } | null
+//   link: { id, u, l,                       老師在投影端打開的連結（投影端以內嵌畫面顯示）
+//           q?: { <n>: { a, v? } },         iPad 的影片遙控指令，投影端依 n 順序執行
+//           st?: { id, q, t, d, p, m, v } } | null   投影端回報的影片狀態（已執行到第幾個指令、秒數、長度、播放中、靜音、音量）
+//   area: { pid, r:[x0,y0,x1,y1] } | null   學生書寫區（老師在 iPad 拉出來的範圍；投影端只在這頁、這個範圍裡接受書寫）
+//   stu: { add: { <strokeId>: {…stroke, by:'s', pid} },   投影端寫的學生筆畫，iPad 收進本班圖層後刪掉這筆（確認）
+//          del: { <strokeId>: pid } }                    投影端擦掉的學生筆畫，iPad 刪除後同樣刪掉這筆
 //   ts }
 import * as fb from './fb.js';
 import { toData } from '../ink/stroke.js';
@@ -94,8 +102,20 @@ export function createCaster() {
       if (vk !== viewKey && t - viewT > 120) { up.view = st.view ? st.view.map((x) => Math.round(x)) : null; viewKey = vk; viewT = t; }
       if (Object.keys(up).length) w.update(up);
     },
+    /** 課堂工具（計時器、抽籤、分組結果） */
+    tool(st) { w.update({ tool: st && (st.timer || st.show) ? st : null }); },
+    /** 在投影端打開連結（null = 關閉） */
+    link(st) { w.update({ link: st ? { id: st.id, u: st.u, l: st.l || '' } : null }); },
+    /** 投影端的影片播放／暫停（n 每次加一，投影端看到新的 n 才執行） */
+    linkCmd(id, a, n) { w.update({ 'link/cmd': { id, a, n } }); },
+    /** 影片遙控指令（依序執行）：a = play|pause|seek|restart|mute|unmute|vol，v = 秒數或音量 */
+    linkQ(n, a, v) { w.update({ [`link/q/${n}`]: v == null ? { a } : { a, v } }); },
+    /** 學生書寫區（null = 關閉） */
+    area(a) { w.update({ area: a ? { pid: a.pid, r: a.r.map((x) => Math.round(x)) } : null }); },
+    /** 其他寫入（例如確認已收到學生筆跡：stu/add/<id> = null） */
+    write(map) { w.update(map); },
     /** 停止投影：投影端回到等待畫面 */
-    stop() { w.update({ on: false, page: null, live: null, view: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
+    stop() { w.update({ on: false, page: null, live: null, view: null, tool: null, link: null, area: null, stu: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
   };
 }
 

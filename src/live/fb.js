@@ -130,9 +130,9 @@ export function createWriter() {
 
 /**
  * 即時讀取 /rooms/<uid>（Server-Sent Events）。onData(tree) 在每次變更後呼叫。
- * 斷線、token 過期會自動重連。
+ * 斷線、token 過期會自動重連。sub：只讀 room 底下的某個路徑（例如 iPad 只讀學生筆跡 'stu'）
  */
-export function listen(onData, onState) {
+export function listen(onData, onState, sub = '') {
   let es = null, tree = null, closed = false, retry = 0, timer = 0;
   function setAt(path, data) {
     const parts = path.split('/').filter(Boolean);
@@ -148,7 +148,7 @@ export function listen(onData, onState) {
     let t;
     try { t = await idToken(); }
     catch (e) { onState?.(e instanceof NeedLogin ? 'login' : 'offline'); if (!(e instanceof NeedLogin)) schedule(); return; }
-    es = new EventSource(`${base()}/${roomPath()}.json?auth=${encodeURIComponent(t)}`);
+    es = new EventSource(`${base()}/${roomPath()}${sub ? '/' + sub : ''}.json?auth=${encodeURIComponent(t)}`);
     const handle = (kind) => (ev) => {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
       if (kind === 'put') setAt(msg.path, msg.data);

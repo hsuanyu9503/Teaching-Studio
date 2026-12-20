@@ -7,6 +7,8 @@ const DB_VERSION = 3;
 
 /** @type {Promise<IDBDatabase>|null} */
 let dbp = null;
+/** @type {IDBDatabase|null} */
+let cur = null;
 
 export function openDB() {
   if (dbp) return dbp;
@@ -39,71 +41,88 @@ export function openDB() {
     req.onsuccess = () => {
       const db = req.result;
       db.onversionchange = () => { db.close(); dbp = null; };
+      // iPad 的 Safari 在 App 放到背景一段時間後，可能把資料庫連線關掉：下次存取時重新連線
+      db.onclose = () => { if (dbp && cur === db) dbp = null; };
+      cur = db;
       resolve(db);
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { dbp = null; reject(req.error || named('UnknownError', '無法開啟資料庫')); };
     req.onblocked = () => reject(new Error('資料庫被其他分頁占用，請關閉其他 Teaching Studio 分頁後重新整理'));
   });
   return dbp;
 }
 
-const done = (tx) => new Promise((res, rej) => {
-  tx.oncomplete = () => res();
-  tx.onerror = () => rej(tx.error);
-  tx.onabort = () => rej(tx.error || new Error('transaction aborted'));
-});
-const result = (req) => new Promise((res, rej) => {
-  req.onsuccess = () => res(req.result);
-  req.onerror = () => rej(req.error);
-});
+const named = (name, message) => Object.assign(new Error(message), { name });
+/** 連線斷掉、Safari 回報不明錯誤：重新連線再試一次就會好；空間不足、資料格式錯誤則不重試 */
+const retryable = (e) => !e || ['UnknownError', 'InvalidStateError', 'TransactionInactiveError', 'AbortError'].includes(e.name) || /connection|lost|closing|closed/i.test(e.message || '');
+function reset(db) {
+  try { db?.close(); } catch { /* ignore */ }
+  if (!db || cur === db) { dbp = null; cur = null; }
+}
+/**
+ * 開一個 transaction 執行 fn(tx)，等它完成；fn 回傳的函式在完成後呼叫，取得結果。
+ * Safari 的 transaction 錯誤常常沒有 error 物件（null），這裡改用第一個失敗的 request 的錯誤，
+ * 都沒有時給一個有名字的錯誤，畫面上才看得出原因。連線斷掉時重新連線、重試一次（寫入都是 put／delete，重做沒有副作用）。
+ */
+async function run(names, mode, fn) {
+  for (let attempt = 0; ; attempt++) {
+    let db = null;
+    try {
+      db = await openDB();
+      const tx = db.transaction(names, mode);
+      let reqErr = null;
+      const track = (req) => { req.addEventListener('error', () => { reqErr ||= req.error; }); return req; };
+      const finish = new Promise((res, rej) => {
+        tx.oncomplete = () => res();
+        tx.onabort = () => rej(tx.error || reqErr || named('UnknownError', '資料庫沒有回應'));
+      });
+      let out;
+      try { out = fn(tx, track); } catch (e) { try { tx.abort(); } catch { /* ignore */ } finish.catch(() => {}); throw e; }
+      await finish;
+      return typeof out === 'function' ? out() : undefined;
+    } catch (e) {
+      if (attempt === 0 && retryable(e)) { reset(db); continue; }
+      throw e || named('UnknownError', '資料庫沒有回應');
+    }
+  }
+}
 
-export async function get(store, key) {
-  const db = await openDB();
-  return result(db.transaction(store).objectStore(store).get(key));
+export function get(store, key) {
+  return run(store, 'readonly', (tx, track) => { const r = track(tx.objectStore(store).get(key)); return () => r.result; });
 }
-export async function getAll(store) {
-  const db = await openDB();
-  return result(db.transaction(store).objectStore(store).getAll());
+export function getAll(store) {
+  return run(store, 'readonly', (tx, track) => { const r = track(tx.objectStore(store).getAll()); return () => r.result; });
 }
-export async function getAllByIndex(store, index, key) {
-  const db = await openDB();
-  return result(db.transaction(store).objectStore(store).index(index).getAll(key));
+export function getAllByIndex(store, index, key) {
+  return run(store, 'readonly', (tx, track) => { const r = track(tx.objectStore(store).index(index).getAll(key)); return () => r.result; });
 }
-export async function put(store, value) {
-  const db = await openDB();
-  const tx = db.transaction(store, 'readwrite');
-  tx.objectStore(store).put(value);
-  return done(tx);
+export function put(store, value) {
+  return run(store, 'readwrite', (tx, track) => { track(tx.objectStore(store).put(value)); });
 }
 /** 在同一個 transaction 裡寫入多個 store。ops: [{store, put?, del?}] */
 export async function batch(ops) {
   if (!ops.length) return;
-  const db = await openDB();
   const names = [...new Set(ops.map((o) => o.store))];
-  const tx = db.transaction(names, 'readwrite');
-  for (const o of ops) {
-    const s = tx.objectStore(o.store);
-    if (o.put !== undefined) s.put(o.put);
-    else if (o.del !== undefined) s.delete(o.del);
-  }
-  return done(tx);
+  return run(names, 'readwrite', (tx, track) => {
+    for (const o of ops) {
+      const s = tx.objectStore(o.store);
+      if (o.put !== undefined) track(s.put(o.put));
+      else if (o.del !== undefined) track(s.delete(o.del));
+    }
+  });
 }
-export async function clear(store) {
-  const db = await openDB();
-  const tx = db.transaction(store, 'readwrite');
-  tx.objectStore(store).clear();
-  return done(tx);
+export function clear(store) {
+  return run(store, 'readwrite', (tx, track) => { track(tx.objectStore(store).clear()); });
 }
 /** 刪除某個 index 對應的所有紀錄 */
-export async function deleteByIndex(store, index, key) {
-  const db = await openDB();
-  const tx = db.transaction(store, 'readwrite');
-  const req = tx.objectStore(store).index(index).openKeyCursor(IDBKeyRange.only(key));
-  req.onsuccess = () => {
-    const c = req.result;
-    if (c) { tx.objectStore(store).delete(c.primaryKey); c.continue(); }
-  };
-  return done(tx);
+export function deleteByIndex(store, index, key) {
+  return run(store, 'readwrite', (tx, track) => {
+    const req = track(tx.objectStore(store).index(index).openKeyCursor(IDBKeyRange.only(key)));
+    req.onsuccess = () => {
+      const c = req.result;
+      if (c) { track(tx.objectStore(store).delete(c.primaryKey)); c.continue(); }
+    };
+  });
 }
 
 /** 請瀏覽器不要自動清掉資料（加到主畫面的 PWA 在 iPad 上本來就不會被清） */

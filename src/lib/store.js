@@ -11,6 +11,8 @@ export const lessonLayer = (lessonId) => `lesson:${lessonId}`;
 export const privLayer = (lessonId) => (lessonId ? `priv:lesson:${lessonId}` : 'priv:tpl');
 /** 遮罩（備課時建立，跟著範本）。紀錄格式 {id, z, t:'mask', r:[x0,y0,x1,y1], c, l}；各班掀開狀態存在 lesson.open */
 export const MASK_LAYER = 'mask';
+/** 每頁的備註（只有老師看得到，跟著範本）。紀錄格式見 src/editor/notes.js */
+export const NOTE_LAYER = 'note';
 const isLessonLayer = (layerId, lessonId) => layerId === lessonLayer(lessonId) || layerId === privLayer(lessonId);
 export const BLANK = { w: 1600, h: 1000 };
 
@@ -93,6 +95,24 @@ export async function importPdf(file, progress) {
   }
 }
 
+/**
+ * 把一份 PDF 原檔存進 files（內容相同的共用同一筆），回傳 fileId。
+ * @param {ArrayBuffer} buf
+ * @param {string} name
+ * @param {number} pageCount
+ */
+export async function addFile(buf, name, pageCount) {
+  const hash = await sha256(buf);
+  if (hash) {
+    const same = await db.getAllByIndex('files', 'sha256', hash);
+    if (same.length) return same[0].id;
+  }
+  const id = uid();
+  await db.put('files', { id, name, type: 'application/pdf', size: buf.byteLength, sha256: hash, pageCount, createdAt: Date.now(), blob: new Blob([buf], { type: 'application/pdf' }) });
+  db.persist();
+  return id;
+}
+
 /** 讀取一份教材的某個圖層全部筆跡：Map<pageId, StrokeData[]> */
 export async function loadInk(materialId, layerId = LAYER_TEMPLATE) {
   const recs = await db.getAllByIndex('ink', 'materialId', materialId);
@@ -132,6 +152,17 @@ export async function deleteMaterial(id) {
   ]);
 }
 
+/** 把教材放進資料夾（'' = 未分類）。資料夾只是教材上的一個名稱，跟著教材同步、備份 */
+export async function setMaterialFolder(ids, folder) {
+  for (const id of ids) {
+    const m = await db.get('materials', id);
+    if (!m || (m.folder || '') === (folder || '')) continue;
+    if (folder) m.folder = folder; else delete m.folder;
+    await saveMaterial(m);
+  }
+}
+export const listLessons = () => db.getAll('lessons');
+
 export async function renameMaterial(id, title) {
   const m = await db.get('materials', id);
   if (!m) return;
@@ -157,6 +188,16 @@ export async function createClass(name) {
   await db.put('classes', c);
   return c;
 }
+/**
+ * 班級的學生名單與課堂工具狀態（跟著班級紀錄同步）：
+ *   roster: [{n, name}]           座號＋姓名
+ *   absent: {d:'YYYY-MM-DD', n:[]} 今天缺席的座號（換一天自動清空）
+ *   picked: [n]                   這一輪抽過的座號
+ */
+export async function saveClass(c, touch = true) {
+  if (touch) c.updatedAt = Date.now();
+  await db.put('classes', c);
+}
 export async function renameClass(id, name) {
   const c = await db.get('classes', id);
   if (!c) return;
@@ -181,6 +222,12 @@ export async function deleteLesson(id) {
   const recs = await db.getAllByIndex('ink', 'materialId', l.materialId);
   await db.batch([{ store: 'lessons', del: id }, ...recs.filter((r) => isLessonLayer(r.layerId, id)).map((r) => ({ store: 'ink', del: [r.materialId, r.layerId, r.pageId] }))]);
 }
+/** 備註的存檔格式 */
+export const noteData = (r) => {
+  const o = { id: r.id, z: r.z, t: 'note', s: r.s || '' };
+  if (Array.isArray(r.k)) o.k = r.k.map((k) => ({ id: k.id, u: k.u, l: k.l || '' }));
+  return o;
+};
 /** 遮罩紀錄的存檔格式 */
 export const maskData = (k) => ({ id: k.id, z: k.z, t: 'mask', r: k.r.map((x) => Math.round(x * 100) / 100), c: k.c, l: k.l || '' });
 /** 取得（沒有就建立）某班使用某份教材的上課紀錄 */
@@ -194,7 +241,6 @@ export async function getLesson(materialId, classId, create = true) {
   }
   return l || null;
 }
-export const listAllLessons = () => db.getAll('lessons');
 export const lessonsOfMaterial = (materialId) => db.getAllByIndex('lessons', 'materialId', materialId);
 export async function saveLesson(l, touch = true) {
   if (touch) l.updatedAt = Date.now();

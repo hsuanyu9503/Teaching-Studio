@@ -29,6 +29,22 @@ Teaching Studio 把資料同步到你自己 Google 雲端硬碟的「應用程�
    把它傳給 Claude（或自己填進 `src/sync/config.js` 的 `GOOGLE_CLIENT_ID`）。
    用戶端 ID 不是密碼，可以放在網頁程式裡；**用戶端密碼（client secret）不需要，也不要提供**。
 
+## 開放給其他人使用（發布為正式版）
+
+測試中的 App 只有「測試使用者」名單上的帳號能登入。要讓朋友直接用自己的 Google 帳號登入，就發布成正式版。
+`drive.appdata` 屬於「非敏感」權限，不需要 Google 的完整審查。
+
+1. 「品牌宣傳」（Branding）：
+   - 應用程式首頁：`https://hsuanyu9503.github.io/Teaching-Studio/`
+   - 應用程式隱私權政策連結：`https://hsuanyu9503.github.io/Teaching-Studio/privacy.html`
+   - 已授權網域：`hsuanyu9503.github.io`
+   - 不要上傳應用程式標誌（上傳標誌就需要送審）→「儲存」。
+2. 「目標對象」（Audience）→ 發布狀態「發布應用程式」→ 確認。狀態變成「實際運作中」（In production）。
+3. 若畫面要求驗證網域擁有權，依指示到 Google Search Console 驗證 `https://hsuanyu9503.github.io/Teaching-Studio/`。
+
+發布後每個人用自己的 Google 帳號登入，資料各自分開：教材在各自的裝置與雲端硬碟，投影資料在 Firebase 各自帳號的位置。
+投影使用的 Firebase 免費方案同時最多 100 個連線。
+
 ## 第一次連接時會看到
 
 - 「Google 尚未驗證這個應用程式」：因為是你自己建立、測試中的 App。點「繼續」。

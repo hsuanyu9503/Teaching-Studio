@@ -1,20 +1,29 @@
 // 投影端（#projector）：在教室電腦打開，全螢幕顯示老師 iPad 目前的頁面與筆跡，沒有任何工具列。
+// 例外：老師在 iPad 拉出「學生書寫區」時，學生可以在這個範圍裡用觸控螢幕書寫（只有幾種顏色的筆和只擦學生筆跡的橡皮擦）。
 // 頁面與筆畫從 Firebase 即時收到；PDF 從老師的 Google 雲端硬碟讀（第一次下載後存在這台電腦）。
 import * as fb from '../live/fb.js';
 import * as auth from '../sync/auth.js';
 import { fetchFile } from '../sync/sync.js';
-import { paintLayer, paintLive } from '../ink/stroke.js';
+import { paintLayer, paintLive, SIZES, ptSeg, segSeg } from '../ink/stroke.js';
+import { uid, nextZ } from '../lib/ids.js';
 import { paintRuling } from '../editor/pagepaint.js';
+import { fmt } from '../tools/tools.js';
+import { embedUrl } from '../editor/notes.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export async function openProjector(root) {
   root.className = 'projector';
+  try { localStorage.setItem('ts-device', 'projector'); } catch { /* ignore */ } // 安裝成應用程式後，從桌面圖示打開直接進投影畫面
   root.innerHTML = `
     <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
     <div id="pj-msg" hidden></div>
     <div id="pj-note" hidden></div>
+    <div id="pj-timer" hidden></div>
+    <div id="pj-show" hidden></div>
+    <div id="pj-web" hidden><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <div id="pj-stu" hidden role="toolbar" aria-label="學生書寫工具"></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
@@ -61,7 +70,7 @@ export async function openProjector(root) {
     note(null);
     if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount });
     if (!tree?.on || !tree.page) {
-      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
+      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。開始投影後，按右上角的「全螢幕」。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${standalone() ? '' : '<p class="pj-tip">建議：把這個網頁安裝成應用程式（Chrome 網址列右側的「安裝」圖示）。<br>安裝後影片會自動有聲音播放，之後從桌面圖示打開就是投影畫面。</p>'}${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
     }
     if (missing && tree.page.type === 'pdf' && missing.fileId === tree.page.fileId) {
       msg(null);
@@ -93,8 +102,149 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
     showMessage();
+  }
+
+  // ---------- 老師打開的連結：整個畫面內嵌顯示（YouTube 等轉成內嵌播放） ----------
+  let linkId = null, cmdN = null, qN = 0;
+  let pjW = null; // 投影端寫回資料庫（學生筆跡、影片狀態）
+  const pjWrite = (map) => (pjW ||= fb.createWriter()).update(map);
+  function showLink() {
+    const l = (tree?.on && tree.link) || null;
+    const we = $('pj-web'), fr = we.querySelector('iframe');
+    if (!l || !/^https?:/i.test(l.u || '')) {
+      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); } // 換成空白才會停止影片聲音
+      return;
+    }
+    if (l.id === linkId) {
+      // iPad 按了暫停／播放（舊版只有 cmd）
+      const c = l.cmd;
+      if (c && c.id === linkId && c.n !== cmdN) { cmdN = c.n; ytDo(fr, c); }
+      // iPad 的影片遙控：link/q/<n> 依序執行
+      const q = l.q || {};
+      for (const n of Object.keys(q).map(Number).filter((n) => n > qN).sort((a, b) => a - b)) { qN = n; ytDo(fr, q[n]); }
+      return;
+    }
+    linkId = l.id; cmdN = l.cmd?.n ?? null;
+    qN = Math.max(0, ...Object.keys(l.q || {}).map(Number)); // 開啟前就有的指令不重做
+    we.querySelector('span').textContent = l.l || l.u;
+    we.querySelector('a').href = l.u;
+    ytReset();
+    fr.src = embedUrl(l.u);
+    we.hidden = false;
+    if (/youtube-nocookie\.com\/embed\//.test(fr.src)) ytWatch(fr);
+  }
+  // YouTube 自動播放：Chrome 要這個頁面被點過一次，才允許「有聲音」的自動播放。
+  // 開影片後幾秒還沒開始播：改成靜音播放（一定可以），不顯示提示；要聲音就在影片上點喇叭。
+  let ytState = -1, ytT = 0, ytPing = 0;
+  function ytReset() { clearTimeout(ytT); clearInterval(ytPing); clearTimeout(ytStT); ytState = -1; yt = {}; ytSent = null; }
+  const ytSend = (fr, func, args = []) => fr.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  function ytWatch(fr) {
+    // 請播放器回報狀態（載入前送的會被忽略，所以重複送幾次）
+    let n = 0;
+    ytPing = setInterval(() => { fr.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'pj' }), '*'); if (++n > 60 || yt.d != null) clearInterval(ytPing); }, 250);
+    ytT = setTimeout(() => {
+      if (ytState === 1 || ytState === 3) return; // 播放中／緩衝中
+      ytSend(fr, 'mute'); ytSend(fr, 'playVideo');
+    }, 3500);
+  }
+  /** 執行 iPad 送來的影片指令 {a, v} */
+  function ytDo(fr, c) {
+    if (!c) return;
+    const v = +c.v || 0;
+    if (c.a === 'play') ytSend(fr, 'playVideo');
+    else if (c.a === 'pause') ytSend(fr, 'pauseVideo');
+    else if (c.a === 'seek') { ytSend(fr, 'seekTo', [Math.max(0, v), true]); yt.t = Math.max(0, v); }
+    else if (c.a === 'restart') { ytSend(fr, 'seekTo', [0, true]); ytSend(fr, 'playVideo'); yt.t = 0; }
+    else if (c.a === 'mute') { ytSend(fr, 'mute'); yt.m = true; }
+    else if (c.a === 'unmute') { ytSend(fr, 'unMute'); yt.m = false; }
+    else if (c.a === 'vol') { ytSend(fr, 'setVolume', [Math.max(0, Math.min(100, Math.round(v)))]); if (v > 0) ytSend(fr, 'unMute'); }
+    clearTimeout(ytStT); ytStT = setTimeout(() => ytReport(true), 500); // 讓 iPad 盡快看到結果
+  }
+  // 播放器回報的狀態 → 寫到 link/st 給 iPad 顯示進度（狀態改變或時間跳動才寫，播放中最多每 10 秒一次）
+  let yt = {}, ytSent = null, ytStT = 0;
+  function ytReport(force) {
+    if (!linkId || yt.d == null) return;
+    const st = { id: linkId, q: qN, t: +(yt.t || 0).toFixed(1), d: +(+yt.d).toFixed(1), p: ytState === 1 || ytState === 3 ? 1 : 0, m: yt.m ? 1 : 0, v: Math.round(yt.v ?? 100) };
+    const o = ytSent;
+    const now = performance.now();
+    if (!force && o && o.q === st.q && o.p === st.p && o.m === st.m && o.v === st.v && o.d === st.d) {
+      const expect = o.t + (o.p ? (now - o.at) / 1000 : 0);
+      if (Math.abs(expect - st.t) < 1.5 && now - o.at < 10000) return;
+    }
+    ytSent = { ...st, at: now };
+    pjWrite({ 'link/st': st });
+  }
+  function onYtMsg(e) {
+    if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+    let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    const st = d?.event === 'onStateChange' ? d.info : d?.info?.playerState;
+    if (typeof st === 'number') ytState = st;
+    const i = d?.info;
+    if (i && typeof i === 'object') {
+      if (typeof i.currentTime === 'number') yt.t = i.currentTime;
+      if (typeof i.duration === 'number' && i.duration > 0) yt.d = i.duration;
+      if (typeof i.muted === 'boolean') yt.m = i.muted;
+      if (typeof i.volume === 'number') yt.v = i.volume;
+    }
+    ytReport(false);
+  }
+  addEventListener('message', onYtMsg);
+  // 全螢幕只用右上角的按鈕手動切換（瀏覽器規定要在這台電腦上點，iPad 沒辦法遠端切換）。
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  const isLive = () => !!(tree?.on && tree.page);
+  function fullState() {
+    document.body.dataset.pjLive = isLive() ? '1' : ''; // 投影中不要自動更新重新載入（會失去全螢幕）
+  }
+
+  // ---------- 課堂工具：計時器、抽籤、分組 ----------
+  let timerBase = null, timerKey = '', timerT = 0, showId = null, spinT = 0;
+  function showTool() {
+    const t = (tree?.on && tree.tool) || {};
+    // 計時器：收到時記下本機時間，之後在本機往下數（不受兩台裝置時鐘不同影響）
+    const tm = t.timer || null;
+    const key = tm ? JSON.stringify(tm) : '';
+    if (key !== timerKey) { timerKey = key; timerBase = tm ? { ...tm, at: performance.now() } : null; }
+    const te = $('pj-timer');
+    te.hidden = !timerBase;
+    clearInterval(timerT);
+    if (timerBase) { drawTimer(); if (timerBase.run) timerT = setInterval(drawTimer, 200); }
+    // 抽籤／分組結果
+    const sh = t.show || null;
+    const se = $('pj-show');
+    if (!sh) { se.hidden = true; showId = null; clearTimeout(spinT); return; }
+    if (sh.id === showId) return;
+    showId = sh.id; clearTimeout(spinT); se.hidden = false;
+    if (sh.k === 'pick') {
+      se.className = 'pj-pick';
+      se.innerHTML = '<div class="pj-card"><div class="pj-who"></div></div>';
+      const who = se.querySelector('.pj-who');
+      const pool = Array.isArray(sh.pool) && sh.pool.length ? sh.pool : [sh.who];
+      // 名字快速跳動、慢慢停下來，最後停在抽到的人
+      let i = 0, delay = 50, t0 = performance.now();
+      const step = () => {
+        if (showId !== sh.id) return;
+        if (performance.now() - t0 > 1700) { who.textContent = sh.who; who.parentElement.classList.add('pop'); return; }
+        who.textContent = pool[i++ % pool.length]; delay *= 1.12; spinT = setTimeout(step, delay);
+      };
+      step();
+    } else if (sh.k === 'groups') {
+      se.className = 'pj-groups';
+      const gs = Array.isArray(sh.groups) ? sh.groups : [];
+      se.innerHTML = `<div class="pj-grid" style="--cols:${Math.min(gs.length, gs.length > 6 ? 4 : 3)}">${gs.map((g, i) => `<div class="pj-g"><b>第 ${i + 1} 組</b><span>${(g || []).map(esc).join('<br>')}</span></div>`).join('')}</div>`;
+    }
+  }
+  function drawTimer() {
+    const b = timerBase; if (!b) return;
+    const d = b.run ? performance.now() - b.at : 0;
+    const ms = Math.max(0, b.ms - d);
+    const te = $('pj-timer');
+    const done = b.done || (b.run && ms <= 0);
+    te.textContent = done ? '時間到' : fmt(ms);
+    te.classList.toggle('done', done);
+    te.classList.toggle('soon', !done && ms <= 10000);
+    te.classList.toggle('paused', !b.run && !done);
   }
 
   // ---------- 版面 ----------
@@ -103,6 +253,7 @@ export async function openProjector(root) {
     W = innerWidth; H = innerHeight;
     for (const c of [baseC, inkC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
     baseDirty = inkDirty = true;
+    if (tree) placeStu();
   }
   function fitOf(pg) {
     const r = tree.view && tree.view.length === 4 ? tree.view : [0, 0, pg.w, pg.h];
@@ -180,10 +331,15 @@ export async function openProjector(root) {
     setT(c, fitOf(pg));
     c.save(); c.beginPath(); c.rect(0, 0, pg.w, pg.h); c.clip();
     paintLayer(c, arr(pg.b));
-    paintLayer(c, arr(pg.s));
+    paintLayer(c, erased.size ? arr(pg.s).filter((s) => !erased.has(s.id)) : arr(pg.s));
+    // 學生剛寫完、iPad 還沒收進去的筆畫
+    const mine = [...local.values()].filter((s) => s.pid === pg.id && !pg.s?.[s.id]);
+    if (mine.length) paintLayer(c, mine);
     const l = tree.live;
     if (l?.p?.length) { const pts = []; for (let i = 0; i + 2 < l.p.length; i += 3) pts.push([l.p[i], l.p[i + 1], l.p[i + 2]]); paintLive(c, l, pts); }
+    for (const a of stuAct.values()) if (a.st && a.pts.length) paintLive(c, a.st, a.pts);
     drawMasks(c, pg);
+    drawArea(c, pg);
     c.restore();
   }
   // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
@@ -244,6 +400,113 @@ export async function openProjector(root) {
     requestAnimationFrame(frame);
   }
 
+  // ---------- 學生書寫區 ----------
+  // 範圍由老師 iPad 決定（tree.area）。學生寫完一筆就寫到 stu/add/<id>，iPad 收進本班的上課紀錄後刪掉這筆，
+  // 再隨著頁面筆畫（page.s）送回來；在那之前先用 local 顯示。橡皮擦只擦學生寫的（by:'s'），寫到 stu/del/<id>。
+  const STU_COLORS = [['#1a1a1a', '黑'], ['#1f4fd1', '藍'], ['#d62828', '紅'], ['#1b8a3a', '綠']];
+  const STU_SIZE = SIZES.pen[1], STU_ERASE = 16;
+  const stu = { c: 0, eraser: false };
+  const local = new Map(); // id -> 學生筆畫（已送出、page.s 還沒有）
+  const erased = new Set(); // 擦掉、等 iPad 確認的 id
+  const stuAct = new Map(); // pointerId -> {st, pts} | {erase, last}
+  const stuWrite = (map) => pjWrite(map);
+  const areaOf = () => {
+    const a = tree?.on && tree.area, pg = tree?.on && tree.page;
+    return a && pg && a.pid === pg.id && Array.isArray(a.r) && a.r.length === 4 ? a.r : null;
+  };
+  const toW = (x, y) => { const v = fitOf(tree.page); return [(x - v.x) / v.k, (y - v.y) / v.k]; };
+  const inR = (r, w) => w[0] >= r[0] && w[0] <= r[2] && w[1] >= r[1] && w[1] <= r[3];
+  const clampR = (r, w) => [Math.max(r[0], Math.min(r[2], w[0])), Math.max(r[1], Math.min(r[3], w[1]))];
+  function drawArea(c, pg) {
+    const r = areaOf(); if (!r) return;
+    const k = fitOf(pg).k;
+    c.save();
+    c.beginPath(); if (c.roundRect) c.roundRect(r[0], r[1], r[2] - r[0], r[3] - r[1], 10 / k); else c.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    c.fillStyle = 'rgba(27,138,58,.05)'; c.fill();
+    c.setLineDash([12 / k, 8 / k]); c.lineWidth = 3 / k; c.strokeStyle = '#1b8a3a'; c.stroke();
+    c.restore();
+  }
+  /** 每次收到資料：整理暫存、更新工具列 */
+  function stuSync() {
+    const s = tree?.page?.s || {};
+    for (const id of [...local.keys()]) if (s[id]) local.delete(id);
+    for (const id of [...erased]) if (!s[id]) erased.delete(id);
+    if (!areaOf()) stuAct.clear();
+    placeStu();
+  }
+  function renderStu() {
+    $('pj-stu').innerHTML = STU_COLORS.map(([c, n], i) => `<button data-c="${i}" class="${!stu.eraser && stu.c === i ? 'on' : ''}" aria-label="${n}色筆"><i style="background:${c}"></i></button>`).join('')
+      + `<button data-e class="${stu.eraser ? 'on' : ''}" aria-label="橡皮擦"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 20h11"/><path d="M4.6 14.6l9.2-9.2a2 2 0 012.8 0l3 3a2 2 0 010 2.8L11 19.8a1 1 0 01-.7.2H7.6a1 1 0 01-.7-.3l-2.3-2.3a2 2 0 010-2.8z"/><path d="M9 10.2l5 5"/></svg></button>`;
+  }
+  function placeStu() {
+    const el = $('pj-stu'), r = areaOf();
+    if (!r || tree?.link) { el.hidden = true; return; }
+    if (el.hidden) { el.hidden = false; renderStu(); }
+    const v = fitOf(tree.page);
+    const x0 = r[0] * v.k + v.x, y0 = r[1] * v.k + v.y, y1 = r[3] * v.k + v.y;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(W - w - 8, x0)) + 'px';
+    el.style.top = (y1 + h + 14 < H ? y1 + 10 : y0 - h - 10 > 0 ? y0 - h - 10 : y1 - h - 8) + 'px';
+  }
+  $('pj-stu').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c != null) { stu.c = +b.dataset.c; stu.eraser = false; } else stu.eraser = true;
+    renderStu();
+  });
+  function stuErase(a, b) {
+    const pg = tree.page, cand = [];
+    for (const s of Object.values(pg.s || {})) if (s?.by === 's' && !erased.has(s.id)) cand.push(s);
+    for (const s of local.values()) if (s.pid === pg.id) cand.push(s);
+    let hit = false;
+    for (const st of cand) {
+      const p = st.p || [], n = p.length / 3, rr = STU_ERASE + st.s / 2;
+      let h = n === 1 && ptSeg(p[0], p[1], a[0], a[1], b[0], b[1]) <= rr;
+      for (let i = 0; i < n - 1 && !h; i++) h = segSeg([p[i * 3], p[i * 3 + 1]], [p[i * 3 + 3], p[i * 3 + 4]], a, b) <= rr;
+      if (!h) continue;
+      hit = true;
+      if (local.has(st.id)) { local.delete(st.id); stuWrite({ [`stu/add/${st.id}`]: null }); }
+      else { erased.add(st.id); stuWrite({ [`stu/del/${st.id}`]: pg.id }); }
+    }
+    if (hit) inkDirty = true;
+  }
+  const pressure = (e) => (e.pointerType === 'pen' && e.pressure ? e.pressure : .5);
+  function stuDown(e) {
+    const r = areaOf();
+    if (!r || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('#pj-stu,#pj-corner,#pj-web,#pj-msg,#pj-note')) return;
+    const w = toW(e.clientX, e.clientY);
+    if (!inR(r, w)) return;
+    e.preventDefault();
+    try { root.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (stu.eraser) { stuAct.set(e.pointerId, { erase: true, last: w }); stuErase(w, w); }
+    else stuAct.set(e.pointerId, { st: { t: 'pen', c: STU_COLORS[stu.c][0], s: STU_SIZE }, pts: [[+w[0].toFixed(2), +w[1].toFixed(2), pressure(e)]] });
+    inkDirty = true;
+  }
+  function stuMove(e) {
+    const a = stuAct.get(e.pointerId), r = areaOf(); if (!a || !r) return;
+    const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    for (const ev of (list.length ? list : [e])) {
+      const w = clampR(r, toW(ev.clientX, ev.clientY));
+      if (a.erase) { stuErase(a.last, w); a.last = w; continue; }
+      const l = a.pts[a.pts.length - 1];
+      if (l && Math.abs(l[0] - w[0]) < .05 && Math.abs(l[1] - w[1]) < .05) continue;
+      a.pts.push([+w[0].toFixed(2), +w[1].toFixed(2), pressure(ev)]);
+    }
+    inkDirty = true;
+  }
+  function stuUp(e) {
+    const a = stuAct.get(e.pointerId); if (!a) return;
+    stuAct.delete(e.pointerId); inkDirty = true;
+    if (a.erase || !a.pts.length || !areaOf()) return;
+    const p = []; for (const q of a.pts) p.push(q[0], q[1], q[2]);
+    const st = { id: uid(), z: nextZ(), t: 'pen', c: a.st.c, s: a.st.s, p, by: 's', pid: tree.page.id };
+    local.set(st.id, st);
+    stuWrite({ [`stu/add/${st.id}`]: st });
+  }
+  root.addEventListener('pointerdown', stuDown);
+  root.addEventListener('pointermove', stuMove);
+  root.addEventListener('pointerup', stuUp);
+  root.addEventListener('pointercancel', stuUp);
+
   // ---------- 全螢幕、游標、螢幕保持開啟 ----------
   let wake = null;
   async function requestWake() { try { wake = await navigator.wakeLock?.request('screen'); } catch { /* 不支援 */ } }
@@ -251,12 +514,14 @@ export async function openProjector(root) {
   document.addEventListener('visibilitychange', onVis);
   const full = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); };
   $('pj-full').onclick = full;
-  root.addEventListener('dblclick', full);
   let idleT = 0;
   const wake2 = () => { root.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => root.classList.add('idle'), 2500); };
   root.addEventListener('pointermove', wake2);
+  root.addEventListener('pointerdown', wake2); // 觸控螢幕點一下也叫出右上角的全螢幕按鈕
   wake2();
   addEventListener('resize', resize);
+  const onFont = () => { inkDirty = true; }; // 文字方塊的字形載入後重畫
+  addEventListener('ts-font', onFont);
 
   resize();
   requestAnimationFrame(frame);
@@ -265,11 +530,13 @@ export async function openProjector(root) {
 
   return function close() {
     closed = true;
-    conn?.close();
-    clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT);
+    conn?.close(); pjW?.stop();
+    clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);
-    removeEventListener('resize', resize);
+    removeEventListener('resize', resize); removeEventListener('ts-font', onFont);
+    delete document.body.dataset.pjLive;
+    removeEventListener('message', onYtMsg); ytReset();
     document.removeEventListener('visibilitychange', onVis);
     wake?.release?.().catch?.(() => {});
     document.title = 'Teaching Studio';

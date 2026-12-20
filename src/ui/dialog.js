@@ -1,6 +1,8 @@
 // 自製對話框與提示。不用 window.confirm/prompt：PWA 與內嵌畫面中常被擋掉，樣式也無法控制。
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+/** 自訂內容的對話框：onReady(wrap, close) 綁定事件，close(v) 關閉並回傳 v */
+export function openDialog(html, onReady) { return open(html, onReady); }
 function open(html, onReady) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
@@ -35,6 +37,17 @@ export function promptDialog({ title, body = '', value = '', ok = '確定', plac
     w.querySelector('[data-x]').onclick = () => close(null);
     w.querySelector('form').onsubmit = (e) => { e.preventDefault(); const s = inp.value.trim(); close(s || (allowEmpty ? '' : null)); };
     inp.focus(); inp.select();
+  });
+}
+
+/** 多行文字（例如貼上學生名單） @returns {Promise<string|null>} */
+export function textareaDialog({ title, body = '', value = '', ok = '儲存', placeholder = '' }) {
+  return open(`<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}<form><textarea class="dlg-ta" rows="10" placeholder="${esc(placeholder)}">${esc(value)}</textarea>
+    <div class="dlg-act"><button type="button" class="btn" data-x>取消</button><button class="btn btn-main">${esc(ok)}</button></div></form>`,
+  (w, close) => {
+    w.querySelector('[data-x]').onclick = () => close(null);
+    w.querySelector('form').onsubmit = (e) => { e.preventDefault(); close(w.querySelector('textarea').value); };
+    w.querySelector('textarea').focus();
   });
 }
 
