@@ -41,7 +41,7 @@ export async function openLibrary(root, hooks) {
     if (closed) return;
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
     if (!list.length) {
-      grid.innerHTML = `<div class="lib-empty"><h2>還沒有教材</h2><p>按右上角「新增」建立一份教材，再用左側頁面欄下方的「＋」加入 PDF 講義、圖片或空白頁。每一頁都可以直接書寫；原本的 PDF 不會被修改。</p></div>`;
+      grid.innerHTML = `<div class="lib-empty"><h2>還沒有教材</h2><p>按右上角「新增」建立教材，再用頁面欄的「＋」加入 PDF、圖片或空白頁。</p><p>每一頁都可以直接書寫，原本的 PDF 不會被修改。</p></div>`;
       return;
     }
     grid.innerHTML = list.map((m) => {
