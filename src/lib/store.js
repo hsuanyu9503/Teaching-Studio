@@ -152,6 +152,17 @@ export async function deleteMaterial(id) {
   ]);
 }
 
+/** 把教材放進資料夾（'' = 未分類）。資料夾只是教材上的一個名稱，跟著教材同步、備份 */
+export async function setMaterialFolder(ids, folder) {
+  for (const id of ids) {
+    const m = await db.get('materials', id);
+    if (!m || (m.folder || '') === (folder || '')) continue;
+    if (folder) m.folder = folder; else delete m.folder;
+    await saveMaterial(m);
+  }
+}
+export const listLessons = () => db.getAll('lessons');
+
 export async function renameMaterial(id, title) {
   const m = await db.get('materials', id);
   if (!m) return;
