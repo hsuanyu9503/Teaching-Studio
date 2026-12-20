@@ -44,6 +44,7 @@ export async function openLibrary(root, hooks) {
     <span id="l-selcount"></span>
     <button class="btn" data-s="all">全選</button>
     <button class="btn" data-s="move">${ICONS.folder}<span>移到資料夾</span></button>
+    <button class="btn" data-s="export">${ICONS.archive}<span>匯出</span></button>
     <button class="btn btn-danger" data-s="del">${ICONS.trash}<span>刪除</span></button>
     <button class="btn btn-main" data-s="done">完成</button>
   </div>
@@ -97,7 +98,7 @@ export async function openLibrary(root, hooks) {
     root.classList.toggle('selecting', selecting);
     root.querySelector('#l-select').classList.toggle('on', selecting);
     root.querySelector('#l-selcount').textContent = selected.size ? `已選 ${selected.size} 份` : '點教材來選取';
-    for (const b of selbar.querySelectorAll('[data-s=move],[data-s=del]')) b.disabled = !selected.size;
+    for (const b of selbar.querySelectorAll('[data-s=move],[data-s=export],[data-s=del]')) b.disabled = !selected.size;
     const vis = visible();
     selbar.querySelector('[data-s=all]').textContent = vis.length && vis.every((m) => selected.has(m.id)) ? '取消全選' : '全選';
   }
@@ -253,6 +254,7 @@ export async function openLibrary(root, hooks) {
       const f = await pickFolder(`把 ${ids.length} 份教材移到`, null); if (f == null) return;
       await moveTo(ids, f); selected.clear(); selecting = false; await render();
     }
+    if (a === 'export' && ids.length) { await exportMany(all.filter((m) => selected.has(m.id))); return; }
     if (a === 'del' && ids.length) {
       const names = all.filter((m) => selected.has(m.id)).map((m) => `「${m.title}」`);
       const ok = await confirmDialog({ title: `刪除 ${ids.length} 份教材？`, body: `${names.slice(0, 5).join('、')}${names.length > 5 ? ` 等 ${names.length} 份` : ''}。這些教材的所有頁面與筆跡，包含各班的上課紀錄，都會從這台裝置刪除，無法復原。`, ok: '刪除', danger: true });
@@ -318,6 +320,57 @@ export async function openLibrary(root, hooks) {
       }
     }
   });
+
+  /** 多選匯出：PDF（一份就是一個 PDF，多份打包成 zip），或只含這幾份的備份檔 */
+  async function exportMany(mats) {
+    const n = mats.length;
+    const v = await menuDialog({ title: `匯出 ${n} 份教材`, items: [
+      { v: 'tpl', label: n > 1 ? 'PDF：範本（打包成一個 zip）' : 'PDF：範本' },
+      { v: 'all', label: 'PDF：範本＋各班上課紀錄' + (n > 1 ? '（打包成一個 zip）' : '') },
+      { v: 'bk', label: '備份檔（可在其他裝置用「從備份檔還原」匯入）' },
+    ] });
+    if (!v) return;
+    if (v === 'bk') {
+      toast('正在產生備份檔…', 0);
+      try {
+        const bk = await import('../export/backup.js');
+        const r = await bk.exportBackup((s) => toast(s, 0), mats.map((m) => m.id));
+        hideToast();
+        await saveFileDialog({ title: '備份檔已完成', body: `${r.counts.materials} 份教材${r.counts.classes ? `，含 ${r.counts.classes} 個班級的上課紀錄` : ''}。在教材庫按「備份」→「從備份檔還原」就能加回來。`, blob: r.blob, filename: r.filename });
+      } catch (e) { console.error(e); toast('匯出失敗：' + (e?.message || e), 6000); }
+      return;
+    }
+    // 要匯出的每一份：[教材, 班級 id 或 null]
+    const jobs = [];
+    for (const m of mats) {
+      jobs.push([m, null]);
+      if (v === 'all') {
+        const has = new Set((await store.lessonsOfMaterial(m.id)).map((l) => l.classId));
+        for (const c of await store.listClasses()) if (has.has(c.id)) jobs.push([m, c.id]);
+      }
+    }
+    if (jobs.length === 1) { await exportPdfUI(jobs[0][0].id, jobs[0][1]); return; }
+    try {
+      const { exportPdf } = await import('../export/pdfexport.js');
+      const entries = [], used = new Set();
+      for (let i = 0; i < jobs.length; i++) {
+        const [m, cid] = jobs[i];
+        const r = await exportPdf(m.id, cid, (d, t) => toast(`正在匯出第 ${i + 1} / ${jobs.length} 份… ${d} / ${t} 頁`, 0));
+        let name = r.filename, k = 2;
+        while (used.has(name)) name = r.filename.replace(/\.pdf$/, ` (${k++}).pdf`);
+        used.add(name);
+        entries.push({ name, data: r.blob });
+        closeAll(); // 每份做完就釋放 PDF，避免 iPad 記憶體不夠
+      }
+      toast('正在打包…', 0);
+      const { makeZip } = await import('../export/zip.js');
+      const blob = await makeZip(entries);
+      const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+      hideToast();
+      await saveFileDialog({ title: 'PDF 已完成', body: `共 ${entries.length} 個 PDF，打包成一個 zip。在「檔案」App 點一下 zip 就會解開。`, blob, filename: `Teaching Studio PDF ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.zip` });
+    } catch (e) { console.error(e); toast('匯出失敗：' + (e?.message || e), 6000); }
+    finally { closeAll(); }
+  }
 
   async function exportPdfUI(id, cid) {
     toast('正在匯出 PDF…', 0);

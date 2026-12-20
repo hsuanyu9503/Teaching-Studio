@@ -13,11 +13,27 @@ export function lastBackupAt() {
   try { return +localStorage.getItem(LAST_KEY) || 0; } catch { return 0; }
 }
 
-/** @returns {Promise<{blob:Blob, filename:string, counts:any}>} */
-export async function exportBackup(progress) {
-  const [materials, files, ink, classes, lessons] = await Promise.all(
+/**
+ * 完整備份；給 ids 時只備份這幾份教材（含各班上課紀錄與用到的班級），
+ * 還原方式完全相同，可以拿來把教材分享給別人或搬到另一台裝置。
+ * @param {(s:string)=>void} [progress]
+ * @param {string[]} [ids]
+ * @returns {Promise<{blob:Blob, filename:string, counts:any}>}
+ */
+export async function exportBackup(progress, ids) {
+  let [materials, files, ink, classes, lessons] = await Promise.all(
     ['materials', 'files', 'ink', 'classes', 'lessons'].map((s) => db.getAll(s)),
   );
+  if (ids) {
+    const want = new Set(ids);
+    materials = materials.filter((m) => want.has(m.id));
+    const fids = new Set(materials.flatMap((m) => m.fileIds || []));
+    files = files.filter((f) => fids.has(f.id));
+    ink = ink.filter((r) => want.has(r.materialId));
+    lessons = lessons.filter((l) => want.has(l.materialId));
+    const cids = new Set(lessons.map((l) => l.classId));
+    classes = classes.filter((c) => cids.has(c.id));
+  }
   const data = {
     format: FORMAT, version: FORMAT_VERSION, schema: 2, exportedAt: Date.now(),
     materials: materials.map(({ cover, ...m }) => m), // 封面可重新產生，不放進備份
@@ -31,8 +47,10 @@ export async function exportBackup(progress) {
   const d = new Date();
   const p2 = (n) => String(n).padStart(2, '0');
   const counts = { materials: materials.length, classes: classes.length, files: files.length };
-  return { blob, filename: `Teaching Studio 備份 ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.zip`, counts };
+  const what = !ids ? '備份' : materials.length === 1 ? safeName(materials[0].title) : `${materials.length} 份教材`;
+  return { blob, filename: `Teaching Studio ${what} ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.zip`, counts };
 }
+const safeName = (t) => String(t || '教材').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || '教材';
 export function markBackedUp() { try { localStorage.setItem(LAST_KEY, String(Date.now())); } catch { /* ignore */ } }
 
 /** 讀取備份檔，回傳摘要與實際還原的函式（讓呼叫端先確認） */
