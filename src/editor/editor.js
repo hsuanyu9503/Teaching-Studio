@@ -201,7 +201,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   // ---------- persistence ----------
   const dirty = new Set(); // 要存的「圖層 id \n 頁 id」
   const dk = (layerId, pid) => layerId + '\n' + pid;
-  let saveT = 0, coverDirty = false, materialDirty = false;
+  let saveT = 0, coverDirty = false, materialDirty = false, saveFails = 0;
   function markDirty(pid, L = 'ink') {
     dirty.add(dk(LID[L], pid));
     if (!lesson && L === 'ink' && m.pages[0]?.id === pid) coverDirty = true;
@@ -224,11 +224,17 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         if (lesson) { await store.saveLesson(lesson); if (md || coverDirty) await store.saveMaterial(m); }
         else await store.saveMaterial(m);
         cloud.schedule();
+        if (saveFails) { saveFails = 0; toast('已重新儲存'); }
       } catch (e) {
         console.error(e);
-        toast('儲存失敗：' + (e?.message || e) + '。裝置空間可能不足。', 6000);
         for (const k of keys) dirty.add(k);
         if (md) materialDirty = true;
+        // 沒存到的內容留著，過幾秒自動再存（不用等下一筆）；同樣的錯誤只提示一次
+        saveFails++;
+        const quota = e?.name === 'QuotaExceededError';
+        if (saveFails === 1 || quota) toast(quota ? '儲存失敗：這台裝置的儲存空間不足。請刪掉用不到的教材或其他 App 的資料。' : `暫時存不進去（${e?.name || '錯誤'}），會自動再試。`, 6000);
+        if (saveFails === 4) toast('一直存不進去：請先不要關掉 Teaching Studio，回到教材庫再重新打開這份教材試試。', 8000);
+        if (!closed) { clearTimeout(saveT); saveT = setTimeout(flush, Math.min(15000, 2000 * saveFails)); }
       }
     });
     return saving;
