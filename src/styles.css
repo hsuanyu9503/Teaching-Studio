@@ -115,9 +115,9 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 .card-meta h3{margin:0;font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .card-meta small{color:var(--mute);font-size:13px}
 .card-more{flex:none;margin-top:-8px}
-.lib-empty{grid-column:1/-1;max-width:520px;margin:10vh auto;text-align:center}
+.lib-empty{grid-column:1/-1;max-width:680px;margin:10vh auto;text-align:center}
 .lib-empty h2{font-size:22px;margin:0 0 8px}
-.lib-empty p{color:var(--mute);font-size:16px;line-height:1.6;margin:0}
+.lib-empty p{color:var(--mute);font-size:16px;line-height:1.6;margin:0;text-wrap:balance}
 .library{display:flex;flex-direction:column}
 .library>.lib-head,.library>.lib-grid,.library>.lib-foot{width:100%;flex:none}
 .lib-foot{max-width:1240px;margin:40px auto 0;padding-top:0;color:var(--mute);font-size:13px}
