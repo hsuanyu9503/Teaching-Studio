@@ -199,7 +199,9 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
-  link: { id, u, l, cmd? } | null  老師從備註打開的網址（投影端整個畫面內嵌顯示；cmd = 影片播放／暫停）
+  link: { id, u, l,                老師從備註打開的網址（投影端整個畫面內嵌顯示）
+          q?: { <n>: { a, v? } },  iPad 的 YouTube 遙控指令（依 n 順序執行）
+          st?: { id, q, t, d, p, m, v } } | null   投影端回報的影片狀態
   tool: { timer: { run, ms, done } | null,   課堂工具（沒有在用時為 null）
           show: { k:'pick', id, who, pool } | { k:'groups', id, groups } | null }
   area: { pid, r:[x0,y0,x1,y1] } | null   學生書寫區（老師在 iPad 拉出的範圍，世界座標）
@@ -269,7 +271,14 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 自動播放：YouTube 內嵌帶 `autoplay=1&enablejsapi=1`。Chrome 要投影頁被點過一次（例如按「全螢幕」）才允許有聲音的自動播放，
   若 3.5 秒後播放器還沒回報「播放中」（被瀏覽器擋住），就用 postMessage 改成靜音播放（不顯示提示；要聲音就點影片上的喇叭）。
   投影電腦安裝成應用程式後不受這個限制。
-- YouTube 影片可以從 iPad 暫停／播放：iPad 寫 `link/cmd = { id, a:'pause'|'play', n }`，投影端看到新的 `n` 就用 postMessage 呼叫播放器的 `pauseVideo`／`playVideo`。
+- YouTube 影片可以從 iPad 遙控：iPad 下方的控制列有播放／暫停、倒退／快轉 10 秒、進度條、靜音、音量（iPad mini 直向沒有音量滑桿）、從頭播放。
+  - 指令：iPad 寫 `link/q/<n> = { a, v }`（`a` = play、pause、seek、restart、mute、unmute、vol），投影端依 `n` 的順序用 postMessage 呼叫播放器
+    （`playVideo`、`pauseVideo`、`seekTo`、`mute`、`unMute`、`setVolume`）。打開連結時已經存在的指令不會重做。
+  - 狀態：投影端從播放器的 `infoDelivery` 取得目前秒數、長度、播放狀態、靜音、音量，寫到 `link/st`；
+    只在狀態改變、時間跳動或每 10 秒寫一次，iPad 自己依收到的時間往前推算顯示。
+    `st.q` 是投影端已執行到的指令編號，iPad 收到比自己最新指令還舊的狀態就先忽略，連按快轉不會被舊狀態蓋掉。
+  - 在教室電腦直接操作影片（例如點影片暫停），iPad 的控制列也會跟著更新。
+  - 舊版的 `link/cmd = { id, a, n }` 投影端仍然支援。
 
 ## 學生書寫區（投影端觸控螢幕）
 

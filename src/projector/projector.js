@@ -107,7 +107,9 @@ export async function openProjector(root) {
   }
 
   // ---------- 老師打開的連結：整個畫面內嵌顯示（YouTube 等轉成內嵌播放） ----------
-  let linkId = null, cmdN = null;
+  let linkId = null, cmdN = null, qN = 0;
+  let pjW = null; // 投影端寫回資料庫（學生筆跡、影片狀態）
+  const pjWrite = (map) => (pjW ||= fb.createWriter()).update(map);
   function showLink() {
     const l = (tree?.on && tree.link) || null;
     const we = $('pj-web'), fr = we.querySelector('iframe');
@@ -116,16 +118,16 @@ export async function openProjector(root) {
       return;
     }
     if (l.id === linkId) {
-      // iPad 按了暫停／播放
+      // iPad 按了暫停／播放（舊版只有 cmd）
       const c = l.cmd;
-      if (c && c.id === linkId && c.n !== cmdN) {
-        cmdN = c.n;
-        const fr = we.querySelector('iframe');
-        if (c.a === 'pause') ytSend(fr, 'pauseVideo'); else ytSend(fr, 'playVideo');
-      }
+      if (c && c.id === linkId && c.n !== cmdN) { cmdN = c.n; ytDo(fr, c); }
+      // iPad 的影片遙控：link/q/<n> 依序執行
+      const q = l.q || {};
+      for (const n of Object.keys(q).map(Number).filter((n) => n > qN).sort((a, b) => a - b)) { qN = n; ytDo(fr, q[n]); }
       return;
     }
     linkId = l.id; cmdN = l.cmd?.n ?? null;
+    qN = Math.max(0, ...Object.keys(l.q || {}).map(Number)); // 開啟前就有的指令不重做
     we.querySelector('span').textContent = l.l || l.u;
     we.querySelector('a').href = l.u;
     ytReset();
@@ -136,22 +138,57 @@ export async function openProjector(root) {
   // YouTube 自動播放：Chrome 要這個頁面被點過一次，才允許「有聲音」的自動播放。
   // 開影片後幾秒還沒開始播：改成靜音播放（一定可以），不顯示提示；要聲音就在影片上點喇叭。
   let ytState = -1, ytT = 0, ytPing = 0;
-  function ytReset() { clearTimeout(ytT); clearInterval(ytPing); ytState = -1; }
+  function ytReset() { clearTimeout(ytT); clearInterval(ytPing); clearTimeout(ytStT); ytState = -1; yt = {}; ytSent = null; }
   const ytSend = (fr, func, args = []) => fr.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
   function ytWatch(fr) {
     // 請播放器回報狀態（載入前送的會被忽略，所以重複送幾次）
     let n = 0;
-    ytPing = setInterval(() => { fr.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'pj' }), '*'); if (++n > 20) clearInterval(ytPing); }, 250);
+    ytPing = setInterval(() => { fr.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'pj' }), '*'); if (++n > 60 || yt.d != null) clearInterval(ytPing); }, 250);
     ytT = setTimeout(() => {
       if (ytState === 1 || ytState === 3) return; // 播放中／緩衝中
       ytSend(fr, 'mute'); ytSend(fr, 'playVideo');
     }, 3500);
+  }
+  /** 執行 iPad 送來的影片指令 {a, v} */
+  function ytDo(fr, c) {
+    if (!c) return;
+    const v = +c.v || 0;
+    if (c.a === 'play') ytSend(fr, 'playVideo');
+    else if (c.a === 'pause') ytSend(fr, 'pauseVideo');
+    else if (c.a === 'seek') { ytSend(fr, 'seekTo', [Math.max(0, v), true]); yt.t = Math.max(0, v); }
+    else if (c.a === 'restart') { ytSend(fr, 'seekTo', [0, true]); ytSend(fr, 'playVideo'); yt.t = 0; }
+    else if (c.a === 'mute') { ytSend(fr, 'mute'); yt.m = true; }
+    else if (c.a === 'unmute') { ytSend(fr, 'unMute'); yt.m = false; }
+    else if (c.a === 'vol') { ytSend(fr, 'setVolume', [Math.max(0, Math.min(100, Math.round(v)))]); if (v > 0) ytSend(fr, 'unMute'); }
+    clearTimeout(ytStT); ytStT = setTimeout(() => ytReport(true), 500); // 讓 iPad 盡快看到結果
+  }
+  // 播放器回報的狀態 → 寫到 link/st 給 iPad 顯示進度（狀態改變或時間跳動才寫，播放中最多每 10 秒一次）
+  let yt = {}, ytSent = null, ytStT = 0;
+  function ytReport(force) {
+    if (!linkId || yt.d == null) return;
+    const st = { id: linkId, q: qN, t: +(yt.t || 0).toFixed(1), d: +(+yt.d).toFixed(1), p: ytState === 1 || ytState === 3 ? 1 : 0, m: yt.m ? 1 : 0, v: Math.round(yt.v ?? 100) };
+    const o = ytSent;
+    const now = performance.now();
+    if (!force && o && o.q === st.q && o.p === st.p && o.m === st.m && o.v === st.v && o.d === st.d) {
+      const expect = o.t + (o.p ? (now - o.at) / 1000 : 0);
+      if (Math.abs(expect - st.t) < 1.5 && now - o.at < 10000) return;
+    }
+    ytSent = { ...st, at: now };
+    pjWrite({ 'link/st': st });
   }
   function onYtMsg(e) {
     if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
     let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
     const st = d?.event === 'onStateChange' ? d.info : d?.info?.playerState;
     if (typeof st === 'number') ytState = st;
+    const i = d?.info;
+    if (i && typeof i === 'object') {
+      if (typeof i.currentTime === 'number') yt.t = i.currentTime;
+      if (typeof i.duration === 'number' && i.duration > 0) yt.d = i.duration;
+      if (typeof i.muted === 'boolean') yt.m = i.muted;
+      if (typeof i.volume === 'number') yt.v = i.volume;
+    }
+    ytReport(false);
   }
   addEventListener('message', onYtMsg);
   // 全螢幕只用右上角的按鈕手動切換（瀏覽器規定要在這台電腦上點，iPad 沒辦法遠端切換）。
@@ -372,8 +409,7 @@ export async function openProjector(root) {
   const local = new Map(); // id -> 學生筆畫（已送出、page.s 還沒有）
   const erased = new Set(); // 擦掉、等 iPad 確認的 id
   const stuAct = new Map(); // pointerId -> {st, pts} | {erase, last}
-  let stuW = null;
-  const stuWrite = (map) => (stuW ||= fb.createWriter()).update(map);
+  const stuWrite = (map) => pjWrite(map);
   const areaOf = () => {
     const a = tree?.on && tree.area, pg = tree?.on && tree.page;
     return a && pg && a.pid === pg.id && Array.isArray(a.r) && a.r.length === 4 ? a.r : null;
@@ -494,7 +530,7 @@ export async function openProjector(root) {
 
   return function close() {
     closed = true;
-    conn?.close(); stuW?.stop();
+    conn?.close(); pjW?.stop();
     clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
     freeCanvas(baseC); freeCanvas(inkC);

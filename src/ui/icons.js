@@ -35,4 +35,8 @@ export const ICONS = {
   image: s('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9.5" r="1.8"/><path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4"/>'),
   pdf: s('<path d="M14 3.5H7a2 2 0 00-2 2v13a2 2 0 002 2h10a2 2 0 002-2V8.5z"/><path d="M14 3.5v5h5"/><path d="M8.5 16.5v-4h1.3a1.2 1.2 0 010 2.4H8.5M12.8 16.5v-4h1a2 2 0 010 4zM16.5 16.5v-4H18M16.5 14.5h1.2" stroke-width="1.3"/>'),
   theme: s('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 000 17z" fill="currentColor"/>'),
+  play: s('<path d="M7 4.8v14.4a1 1 0 001.5.9l11.4-7.2a1 1 0 000-1.7L8.5 3.9A1 1 0 007 4.8z"/>'),
+  pause: s('<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>'),
+  volume: s('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 010 6"/><path d="M18 6.5a7.5 7.5 0 010 11"/>'),
+  muted: s('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'),
 };
