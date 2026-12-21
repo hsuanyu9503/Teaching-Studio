@@ -1,0 +1,63 @@
+// 雷射筆：畫的時候發光、過一下就自己淡掉，不留下筆跡（不存檔、不能復原）。
+// iPad 與投影端共用同一套畫法；座標是頁面的世界座標，時間用各自的 performance.now()。
+export const LASER_COLORS = ['#ff2d2d', '#22c55e', '#3b82f6'];
+export const LASER_FADE = 700; // 軌跡多久淡掉（ms）
+
+/**
+ * 一條雷射軌跡。pts: [x, y, t][]（t = performance.now()）
+ * @returns {{pts:number[][], down:boolean, c:string, m:'trail'|'dot', upAt:number}}
+ */
+export function laserTrail(c, m) { return { pts: [], down: true, c, m, upAt: 0 }; }
+
+/** 移除淡掉的點；回傳這條軌跡是否還看得到 */
+export function laserAlive(tr, now) {
+  if (tr.m === 'dot') return tr.down || now - tr.upAt < 350;
+  let i = 0; while (i < tr.pts.length - 1 && now - tr.pts[i][2] > LASER_FADE) i++;
+  if (i) tr.pts.splice(0, i);
+  if (tr.down) return true;
+  return tr.pts.length > 0 && now - tr.pts[tr.pts.length - 1][2] < LASER_FADE;
+}
+
+/**
+ * 畫雷射軌跡。k = 目前的縮放（世界座標 → 螢幕像素），讓線寬在螢幕上固定。
+ * @param {CanvasRenderingContext2D} c
+ */
+export function paintLaser(c, tr, now, k) {
+  const p = tr.pts; if (!p.length) return;
+  const last = p[p.length - 1];
+  c.save();
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  if (tr.m === 'trail' && p.length > 1) {
+    // 外圈光暈（顏色、半透明）→ 中間顏色 → 最裡面白色亮芯；越舊越淡。
+    // 依新舊分成幾段，每段畫成一條連續的線（一小段一小段畫，接點重疊會變成一顆顆的珠子）
+    const B = 10, groups = [];
+    let g = null;
+    for (let i = 1; i < p.length; i++) {
+      const b = Math.min(B - 1, Math.floor(Math.max(0, now - p[i][2]) / LASER_FADE * B));
+      if (b >= B - 1 && now - p[i][2] > LASER_FADE) { g = null; continue; }
+      if (!g || g.b !== b) { g = { b, pts: [p[i - 1]] }; groups.push(g); }
+      g.pts.push(p[i]);
+    }
+    const passes = [[14, tr.c, .28], [6, tr.c, .95], [2.2, '#fff', .9]];
+    for (const [w, col, a0] of passes) {
+      c.strokeStyle = col; c.lineWidth = w / k;
+      for (const gr of groups) {
+        c.globalAlpha = a0 * (1 - (gr.b + .5) / B);
+        c.beginPath(); c.moveTo(gr.pts[0][0], gr.pts[0][1]);
+        for (let i = 1; i < gr.pts.length; i++) c.lineTo(gr.pts[i][0], gr.pts[i][1]);
+        c.stroke();
+      }
+    }
+  }
+  // 筆尖的圓點（放開後淡掉）
+  const fade = tr.down ? 1 : Math.max(0, 1 - (now - tr.upAt) / (tr.m === 'dot' ? 350 : 250));
+  if (fade > .01) {
+    c.globalAlpha = .3 * fade; c.fillStyle = tr.c;
+    c.beginPath(); c.arc(last[0], last[1], 13 / k, 0, 7); c.fill();
+    c.globalAlpha = fade;
+    c.beginPath(); c.arc(last[0], last[1], 6 / k, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.globalAlpha = .9 * fade;
+    c.beginPath(); c.arc(last[0], last[1], 2.4 / k, 0, 7); c.fill();
+  }
+  c.restore();
+}

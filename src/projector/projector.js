@@ -9,6 +9,7 @@ import { uid, nextZ } from '../lib/ids.js';
 import { paintRuling } from '../editor/pagepaint.js';
 import { fmt } from '../tools/tools.js';
 import { embedUrl } from '../editor/notes.js';
+import { laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -102,7 +103,7 @@ export async function openProjector(root) {
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; laserSync(); showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
     showMessage();
   }
 
@@ -340,7 +341,28 @@ export async function openProjector(root) {
     for (const a of stuAct.values()) if (a.st && a.pts.length) paintLive(c, a.st, a.pts);
     drawMasks(c, pg);
     drawArea(c, pg);
+    if (laser) {
+      const now = performance.now();
+      // 大螢幕上的雷射粗一點，教室後面也看得到
+      if (laserAlive(laser, now)) paintLaser(c, laser, now, fitOf(pg).k / Math.max(1, Math.min(2, Math.min(W, H) / 700)));
+      else laser = null;
+    }
     c.restore();
+  }
+  // ---------- 雷射筆：iPad 送最近 0.6 秒的點，這裡用 iPad 的時間 t 去掉重複，換算成自己的時間來淡出 ----------
+  let laser = null, laserId = null, laserLast = -Infinity;
+  function laserSync() {
+    const l = (tree?.on && tree.laser) || null, now = performance.now();
+    if (!l) { if (laser?.down) { laser.down = false; laser.upAt = now; } laserId = null; return; }
+    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); }
+    const p = l.p || [];
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      const t = p[i + 2];
+      if (t <= laserLast) continue;
+      laserLast = t;
+      laser.pts.push([p[i], p[i + 1], now - Math.max(0, (l.n || t) - t)]);
+    }
+    if (laser.down && !l.d) { laser.down = false; laser.upAt = now; }
   }
   // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
   const maskA = new Map(); // id -> 遮罩目前的不透明度（1 = 完全蓋住）
@@ -396,6 +418,7 @@ export async function openProjector(root) {
     if (closed) return;
     // 畫圖出錯也不能讓迴圈停掉，否則投影端就不再更新
     try { if (baseDirty) { baseDirty = false; drawBase(); } } catch (e) { console.error(e); }
+    if (laser) inkDirty = true; // 雷射筆淡出要一直重畫
     try { if (inkDirty) { inkDirty = false; drawInk(); } } catch (e) { console.error(e); }
     requestAnimationFrame(frame);
   }

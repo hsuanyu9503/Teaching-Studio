@@ -2,6 +2,7 @@
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
 import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly, TEXT_SIZES, TEXT_BG, TEXT_LH, textPad, textHeight } from '../ink/stroke.js';
+import { LASER_COLORS, laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 import * as store from '../lib/store.js';
@@ -40,6 +41,7 @@ const TEMPLATE = `
   <button id="t-lasso" data-tool="lasso" aria-label="套索選取 (L)" title="套索選取">${ICONS.lasso}</button>
   <button id="t-text" data-tool="text" aria-label="文字方塊 (T)" title="文字方塊">${ICONS.text}</button>
   <button id="t-mask" data-tool="mask" aria-label="遮罩 (M)" title="遮罩">${ICONS.mask}</button>
+  <button id="t-laser" data-tool="laser" aria-label="雷射筆 (R)" title="雷射筆：指給學生看，過一下就消失">${ICONS.laser}</button>
   <span class="sep"></span>
   <div id="vary"></div>
   <span class="sep"></span>
@@ -164,7 +166,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let anim = null;
   let tool = 'pen';
   let act = 'ink'; // 目前寫在哪個圖層：ink（一般）或 priv（老師專用）
-  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 }, text: { c: 0, s: 1, b: '' } };
+  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 }, text: { c: 0, s: 1, b: '' }, laser: { c: 0, m: 'trail' } };
+  try { const l = JSON.parse(localStorage.getItem('ts-laser') || 'null'); if (l && LASER_COLORS[l.c] && (l.m === 'trail' || l.m === 'dot')) cur.laser = l; } catch { /* ignore */ }
+  const saveLaser = () => { try { localStorage.setItem('ts-laser', JSON.stringify(cur.laser)); } catch { /* ignore */ } };
   let sel = null; // {ids:Set, box}
   let hidden = new Set();
   let sceneDirty = true, liveDirty = true;
@@ -518,6 +522,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let lasso = null; // {pid, poly}
   let moving = null; // {pid, from:[x,y], dx, dy}
   let hover = null; // [x,y] eraser preview
+  let laser = null; // 雷射筆軌跡（放開後還在淡出時也保留），{pid, pts, down, c, m, upAt}
   function drawLive() {
     const c = lctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, live.width, live.height); setT(c);
     if (drawing) {
@@ -545,11 +550,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     drawArea(c);
     const e = erasing ? erasing.last : hover;
     if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
+    if (laser) { const now = performance.now(); if (laserAlive(laser, now)) paintLaser(c, laser, now, view.k); else laser = null; }
   }
   function frame(now) {
     if (closed) return;
     if (anim) stepAnim(now);
     if (sceneDirty) { sceneDirty = false; drawScene(); caster?.markDirty(); }
+    if (laser) liveDirty = true; // 雷射筆淡出要一直重畫
     if (liveDirty) { liveDirty = false; drawLive(); }
     if (caster && !swipeDx && !anim) castTick();
     requestAnimationFrame(frame);
@@ -801,7 +808,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
 
   // ---------- 換頁 ----------
   function cancelInput() {
-    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null; txtAct = null;
+    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null; txtAct = null; laser = null;
   }
   function setPage(i) {
     i = Math.max(0, Math.min(pages.length - 1, i));
@@ -879,6 +886,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         const k = size ? k0 : hitText(w);
         txtAct = { pid: e.pointerId, mode: size ? 'size' : k ? 'move' : 'new', id: k?.id || null, from: w, to: w, sx: e.clientX, sy: e.clientY, moved: false };
         placeSel();
+      } else if (tool === 'laser') {
+        clearSel();
+        laser = laserTrail(LASER_COLORS[cur.laser.c], cur.laser.m); laser.pid = e.pointerId;
+        laser.pts.push([...w, performance.now()]);
       } else if (tool === 'lasso') {
         if (sel) { const b = sel.box; if (w[0] >= b[0] && w[0] <= b[2] && w[1] >= b[1] && w[1] <= b[3]) { moving = { pid: e.pointerId, from: w, dx: 0, dy: 0 }; hidden = new Set(sel.ids); sceneDirty = true; placeSel(); liveDirty = true; return; } clearSel(); }
         lasso = { pid: e.pointerId, poly: [w] };
@@ -920,6 +931,12 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true; return;
     }
     if (lasso && e.pointerId === lasso.pid) { lasso.poly.push(toWorld(...rel(e))); liveDirty = true; return; }
+    if (laser?.down && e.pointerId === laser.pid) {
+      const w = toWorld(...rel(e)), l = laser.pts[laser.pts.length - 1];
+      if (!l || Math.hypot(w[0] - l[0], w[1] - l[1]) * view.k > 1.5) laser.pts.push([+w[0].toFixed(1), +w[1].toFixed(1), performance.now()]);
+      if (laser.pts.length > 400) laser.pts.splice(0, 100);
+      return;
+    }
     if (txtAct && e.pointerId === txtAct.pid) {
       txtAct.to = toWorld(...rel(e));
       if (Math.hypot(e.clientX - txtAct.sx, e.clientY - txtAct.sy) > 8) txtAct.moved = true;
@@ -981,6 +998,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true;
     } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
     else if (lasso && e.pointerId === lasso.pid) { finishLasso(); }
+    else if (laser?.down && e.pointerId === laser.pid) { laser.down = false; laser.upAt = performance.now(); }
     else if (txtAct && e.pointerId === txtAct.pid) { finishText(e.type === 'pointerup' ? toWorld(...rel(e)) : null); }
     else if (maskAct && e.pointerId === maskAct.pid) { finishMask(e.type === 'pointerup' ? toWorld(...rel(e)) : null, e); }
     else if (moving && e.pointerId === moving.pid) {
@@ -1048,7 +1066,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { $('s-del').click(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); flip(1); return; }
     if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); flip(-1); return; }
-    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask', t: 'text' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask', t: 'text', r: 'laser' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
     if ((e.key === 'Delete' || e.key === 'Backspace') && (maskSel || txtSel)) { $('s-del').click(); return; }
     if (e.key === 'Escape') { clearSel(); closePanel(); closeRing(); }
   });
@@ -1099,7 +1117,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const place = (el, deg, r) => { el.style.transform = `translate(${Math.cos(rad(deg)) * r}px, ${Math.sin(rad(deg)) * r}px)`; };
   /** 顏色：筆類工具，或套索已選取時可換選取筆畫的顏色；粗細：筆類與橡皮擦 */
   const colorTool = () => (tool === 'pen' || tool === 'hl') ? tool : (tool === 'lasso' && sel ? 'pen' : null);
-  const sizeTool = () => (tool === 'lasso' || tool === 'mask' || tool === 'text' ? null : tool);
+  const sizeTool = () => (tool === 'lasso' || tool === 'mask' || tool === 'text' || tool === 'laser' ? null : tool);
   function openRing(x, y, pid) {
     const reach = SUB_R + 30;
     // 右手：弧在筆尖左側；太靠邊時翻到另一側
@@ -1224,6 +1242,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       h += PALETTE.pen.map((col, i) => `<button class="sw${col === p.c ? ' on' : ''}" data-tc="${i}" aria-label="文字顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('');
       h += '<span class="sep tsz-sep"></span>' + TEXT_SIZES.map((f, i) => `<button class="tsz${f === p.f ? ' on' : ''}" data-ts="${i}" aria-label="字級 ${i + 1}"><b style="font-size:${[13, 17, 23][i]}px">A</b></button>`).join('');
       h += `<span class="sep"></span><button class="tstyle" data-tstyle aria-label="字級、背景與外框" title="字級、背景與外框">${styleChip(p.b)}</button>`;
+    } else if (tool === 'laser') {
+      h += LASER_COLORS.map((col, i) => `<button class="sw${i === cur.laser.c ? ' on' : ''}" data-lc="${i}" aria-label="雷射顏色 ${['紅', '綠', '藍'][i]}"><i style="background:${col}"></i></button>`).join('');
+      h += `<span class="sep"></span><div class="seg"><button data-lm="trail" class="${cur.laser.m === 'trail' ? 'on' : ''}" title="留下一段會淡掉的光">軌跡</button><button data-lm="dot" class="${cur.laser.m === 'dot' ? 'on' : ''}" title="只有筆尖一個光點">光點</button></div>`;
     } else if (tool !== 'lasso') {
       const c = cur[tool]; if (h) h += '<span class="sep"></span>';
       h += [0, 1, 2].map((i) => `<button class="sz${i === c.s ? ' on' : ''}" data-s="${i}" aria-label="粗細 ${i + 1}"><i style="width:${[6, 10, 15][i]}px;height:${[6, 10, 15][i]}px"></i></button>`).join('');
@@ -1262,6 +1283,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.c != null) { if (tool === 'lasso') { if (sel) recolor(PALETTE.pen[+b.dataset.c]); } else cur[tool].c = +b.dataset.c; }
     if (b.dataset.s != null) cur[tool].s = +b.dataset.s;
+    if (b.dataset.lc != null) { cur.laser.c = +b.dataset.lc; saveLaser(); }
+    if (b.dataset.lm) { cur.laser.m = b.dataset.lm; saveLaser(); }
     if (b.dataset.m) cur.eraser.mode = b.dataset.m;
     if (b.dataset.mc != null) { cur.mask.c = +b.dataset.mc; const k = selMask(); if (k) { const n = replaceMask(k, { c: MASK_COLORS[cur.mask.c] }); maskSel = n.id; } }
     if (b.dataset.ma) setOpen(masksOf().map((k) => k.id), b.dataset.ma === 'open');
@@ -1311,7 +1334,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       page, mid: m.id, lid: lesson?.id || null, strokes: inkMap.get(page.id) || [], base: baseInk?.get(page.id),
       masks: masksOf(), isOpen,
       drawing: act === 'priv' ? null : drawing, // 老師專用的筆畫不送
-
+      laser,
       view: whole || x1 <= x0 || y1 <= y0 ? null : [x0, y0, x1, y1],
     });
     const err = caster.error;
