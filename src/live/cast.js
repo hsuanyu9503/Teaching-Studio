@@ -10,6 +10,8 @@
 //           s: { <strokeId>: stroke },   目前圖層的筆跡（不含老師專用）
 //           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
+//   laser: { id, c, m, d, n, p:[x,y,t,…] } | null   雷射筆（不存檔）：id 每一筆換新、c 顏色、m trail|dot、
+//                                    d 1 = 筆還壓著、n = 送出當下 iPad 的時間、p = 最近 0.6 秒的點（t 是 iPad 的時間）
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
 //   tool: { timer: {run, ms, done} | null,  課堂工具：倒數計時（ms = 送出當下的剩餘時間）
 //           show: {k:'pick', id, who, pool} | {k:'groups', id, groups} | null } | null
@@ -42,6 +44,7 @@ export function createCaster() {
   let sentS = new Map(), sentB = new Map(), sentK = new Map();
   let liveOn = false, liveT = 0, liveLen = -1;
   let viewKey = '', viewT = 0;
+  let laserKey = '', laserT = 0, laserIds = new WeakMap(), laserN = 0;
   w.update({ on: true, ts: Date.now() });
 
   function diff(prefix, arr, sent, up) {
@@ -60,7 +63,7 @@ export function createCaster() {
     /**
      * @param {{page:any, mid:string, lid:string|null, strokes:any[], base:any[]|undefined,
      *   masks:any[], isOpen:(id:string)=>boolean,
-     *   drawing:{st:any, pts:number[][]}|null, view:number[]|null}} st
+     *   drawing:{st:any, pts:number[][]}|null, laser?:any, view:number[]|null}} st
      */
     tick(st) {
       const up = {};
@@ -74,6 +77,7 @@ export function createCaster() {
         sentS = new Map((st.strokes || []).map((s) => [s.id, s]));
         sentB = new Map((st.base || []).map((s) => [s.id, s]));
         up.live = null; liveOn = false;
+        if (laserKey) { up.laser = null; laserKey = ''; }
         viewKey = ''; dirty = false;
       } else if (dirty) {
         dirty = false;
@@ -97,6 +101,19 @@ export function createCaster() {
           liveOn = true; liveT = t; liveLen = d.pts.length;
         }
       } else if (liveOn) { up.live = null; liveOn = false; liveLen = -1; }
+      // 雷射筆：每 50ms 最多送一次最近 0.6 秒的點（投影端用 t 去掉重複的點，掉一兩次更新也不會斷線）
+      const L = st.laser;
+      if (L && L.pts.length) {
+        if (!laserIds.has(L)) laserIds.set(L, ++laserN + '-' + Math.round(t));
+        const last = L.pts[L.pts.length - 1], key = `${laserIds.get(L)}|${last[2]}|${L.down ? 1 : 0}`;
+        if (key !== laserKey && t - laserT > 50) {
+          const p = [];
+          for (const q of L.pts) if (t - q[2] < 600) p.push(Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10, Math.round(q[2]));
+          if (!p.length) p.push(Math.round(last[0] * 10) / 10, Math.round(last[1] * 10) / 10, Math.round(last[2]));
+          up.laser = { id: laserIds.get(L), c: L.c, m: L.m, d: L.down ? 1 : 0, n: Math.round(t), p };
+          laserKey = key; laserT = t;
+        }
+      } else if (laserKey) { up.laser = null; laserKey = ''; }
       // 放大的範圍
       const vk = st.view ? st.view.map((x) => Math.round(x)).join(',') : '';
       if (vk !== viewKey && t - viewT > 120) { up.view = st.view ? st.view.map((x) => Math.round(x)) : null; viewKey = vk; viewT = t; }
@@ -115,7 +132,7 @@ export function createCaster() {
     /** 其他寫入（例如確認已收到學生筆跡：stu/add/<id> = null） */
     write(map) { w.update(map); },
     /** 停止投影：投影端回到等待畫面 */
-    stop() { w.update({ on: false, page: null, live: null, view: null, tool: null, link: null, area: null, stu: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
+    stop() { w.update({ on: false, page: null, live: null, laser: null, view: null, tool: null, link: null, area: null, stu: null, ts: Date.now() }); setTimeout(() => w.stop(), 3000); },
   };
 }
 

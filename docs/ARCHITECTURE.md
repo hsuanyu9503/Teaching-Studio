@@ -19,6 +19,7 @@ src/lib/store.js           備課檔的讀寫、PDF 匯入、刪除
 src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
 src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freehand 參數、螢光筆 multiply）
+src/ink/laser.js           雷射筆的軌跡與淡出（iPad 與投影端共用）
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
 src/editor/sidebar.js      頁面縮圖側欄：跳頁、手指滑動捲動、按住 0.3 秒浮起後拖曳排序（其他縮圖即時讓位、邊緣自動捲動）
 src/editor/notes.js        每頁備註（文字／網址兩頁）；網址點一下打開（投影中在投影端打開）
@@ -198,6 +199,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
           s: { <strokeId>: stroke },   目前圖層筆跡（不含老師專用）
           k: { <maskId>: { r, c, l, o } } }  遮罩（o = 已掀開）
   live: { t, c, s, p } | null      正在畫的筆畫（每 70ms 最多一次）
+  laser: { id, c, m, d, n, p:[x,y,t,…] } | null   雷射筆（每 50ms 最多一次，見下方「雷射筆」）
   view: [x0, y0, x1, y1] | null    老師放大時看到的範圍（世界座標）
   link: { id, u, l,                老師從備註打開的網址（投影端整個畫面內嵌顯示）
           q?: { <n>: { a, v? } },  iPad 的 YouTube 遙控指令（依 n 順序執行）
@@ -220,6 +222,14 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   投影中不會因為新版本而自動重新載入（等停止投影後才更新）。
 - 投影電腦建議把網頁安裝成應用程式（Chrome 網址列的安裝圖示）：影片可以有聲音自動播放，
   之後從桌面圖示打開會直接進投影畫面（這台裝置打開過 `#projector` 就會記住，`localStorage['ts-device']`）。
+
+## 雷射筆（`src/ink/laser.js`）
+- 工具列的雷射筆（快速鍵 R）：畫的時候發光，約 0.7 秒後淡掉；不產生筆畫、不存檔、不能復原，換頁時清掉。
+  顏色紅／綠／藍，模式「軌跡」（一段會淡掉的光）或「光點」（只有筆尖），設定存在 `localStorage['ts-laser']`。
+- 軌跡依新舊分成 10 段、每段畫成一條連續的線（外圈光暈 → 顏色 → 白色亮芯），線寬以螢幕像素固定，不隨縮放變粗細。
+- 投影：每 50ms 最多送一次最近 0.6 秒的點，點帶 iPad 的時間 `t`，另送送出當下的時間 `n`。投影端用 `t` 去掉
+  已收過的點（掉一兩次更新也不會斷線），換算成自己的時間來淡出；放開後送 `d:0`，淡完送 `null`。
+  投影端線寬依螢幕大小放大（最多 2 倍），教室後面也看得到。老師專用模式下雷射筆照樣投影。
 
 ## 文字方塊
 
