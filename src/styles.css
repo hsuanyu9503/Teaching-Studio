@@ -421,3 +421,6 @@ body.pj-on #toast{display:none}
 .wl-hint{margin:0;padding:6px 14px;font-size:13px;text-align:center;color:var(--mute);background:light-dark(#f4f6f7,#242528);border-bottom:1px solid var(--line)}
 #web-layer iframe{flex:1;width:100%;border:0;background:#fff;padding-bottom:env(safe-area-inset-bottom)}
 @media (max-width:600px){.wl-btn span{display:none}}
+.nt-mode{min-width:0;height:30px;padding:0 9px;margin:0 2px 0 4px;border-radius:8px;font-size:12px;white-space:nowrap;color:var(--mute);box-shadow:0 0 0 1px var(--line)}
+.nt-mode.sf{color:light-dark(#8a4b00,#ffc27a);background:light-dark(#fff3e0,#3a2d1a);box-shadow:none}
+.wl-hint a{color:light-dark(#1f4fd1,#8ab4ff);font-weight:600;margin-left:6px}

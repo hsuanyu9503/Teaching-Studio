@@ -37,7 +37,7 @@ export const linksOf = (r) => (!r ? [] : Array.isArray(r.k) ? r.k : urlsIn(r.s).
  * @param {{
  *  root:HTMLElement, btn:HTMLButtonElement,
  *  page:()=>any, pageNo:()=>number, recs:(pid:string)=>any[], save:(pid:string)=>void,
- *  casting:()=>boolean, openLink:(link:{u:string,l:string})=>void,
+ *  casting:()=>boolean, openLink:(link:{id:string,u:string,l:string,s?:1})=>void,
  * }} o
  */
 export function createNotes(o) {
@@ -80,6 +80,7 @@ export function createNotes(o) {
     box.innerHTML = ls.length ? ls.map((k) => editing === k.id
       ? `<form class="nt-row nt-edit" data-id="${esc(k.id)}"><input class="nt-name" value="${esc(k.l)}" maxlength="60" enterkeyhint="done" aria-label="名稱"><button class="nt-ok">完成</button></form>`
       : `<div class="nt-row" data-id="${esc(k.id)}"><a class="nt-url" href="${esc(k.u)}" target="_blank" rel="noopener" title="${esc(k.u)}"><span>${esc(k.l || guessLabel(k.u))}</span>${where ? `<small>${where}</small>` : ''}${ICONS.open}</a>`
+        + `<button class="nt-mode${k.s ? ' sf' : ''}" data-a="mode" aria-label="開啟方式：${k.s ? 'Safari' : 'App 內'}（點一下切換）" title="點一下切換：App 內／Safari">${k.s ? 'Safari' : 'App 內'}</button>`
         + `<button class="nt-ic" data-a="rename" aria-label="改名稱" title="改名稱">${ICONS.pen}</button><button class="nt-ic" data-a="del" aria-label="刪除網址" title="刪除">${ICONS.trash}</button></div>`).join('')
       : '<p class="nt-empty">還沒有網址。在下面貼上網址，就會變成可以點的按鈕。</p>';
     const inp = box.querySelector('.nt-name');
@@ -138,8 +139,14 @@ export function createNotes(o) {
   });
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('a.nt-url');
-    // 不直接跳去 Safari：沒投影就在 iPad 上疊一層開；投影中可以選投影端或 iPad
-    if (a) { e.preventDefault(); o.openLink({ u: a.getAttribute('href'), l: a.querySelector('span').textContent }); return; }
+    // 每個網址可以設定「App 內」（疊一層開，可以直接操作）或「Safari」（不允許內嵌的網站）
+    // 沒投影且設成 Safari：讓連結照常開新分頁；其他情況交給編輯器（投影中可選投影端或 iPad）
+    if (a) {
+      const k = linksOf(noteOf()).find((x) => x.id === a.closest('.nt-row').dataset.id);
+      if (!k) return;
+      if (k.s && !o.casting()) return;
+      e.preventDefault(); o.openLink({ ...k, l: k.l || guessLabel(k.u) }); return;
+    }
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) {
       flushText();
@@ -149,10 +156,21 @@ export function createNotes(o) {
     }
     const id = b.closest('.nt-row')?.dataset.id;
     if (b.dataset.a === 'close') close();
+    else if (b.dataset.a === 'mode') { setMode(id, !linksOf(noteOf()).find((k) => k.id === id)?.s); }
     else if (b.dataset.a === 'rename') { editing = id; renderLinks(); }
     else if (b.dataset.a === 'del') { put(o.page().id, { k: linksOf(noteOf()).filter((k) => k.id !== id) }); renderPanel(); }
   });
 
+  /** 設定網址的開啟方式（safari=true：用 Safari 開），跟著備註存檔、同步 */
+  function setMode(id, safari) {
+    const ls = linksOf(noteOf()).map((k) => {
+      if (k.id !== id) return k;
+      const { s: _, ...rest } = k;
+      return safari ? { ...rest, s: 1 } : rest;
+    });
+    put(o.page().id, { k: ls });
+    renderLinks();
+  }
   function badge() { o.btn.classList.toggle('has', !!noteOf()); }
   function open() { panel.hidden = false; o.btn.classList.add('on'); renderPanel(); }
   function close() { flushText(); panel.hidden = true; o.btn.classList.remove('on'); }
@@ -165,6 +183,7 @@ export function createNotes(o) {
     castChanged() { if (!panel.hidden && tab === 'link' && !editing) renderLinks(); },
     flush: flushText,
     close,
+    setMode,
     destroy() { flushText(); panel.remove(); },
   };
 }

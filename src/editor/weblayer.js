@@ -1,12 +1,13 @@
 // 在 iPad 上直接開網頁：疊在白板上面的一層（iframe），可以直接點按、操作。
 // 投影中要讓學生看到，用 iPad 的螢幕鏡像（AirPlay／HDMI）。
-// 有些網站不允許被內嵌（畫面空白或顯示拒絕連線），頂端一直有「在 Safari 開啟」。
+// 有些網站不允許被內嵌（畫面空白或顯示拒絕連線），而且偵測不到：頂端一直有「在 Safari 開啟」，
+// 下面一行小字提示可以「以後都用 Safari 開」（記在這個網址上）。
 import { ICONS } from '../ui/icons.js';
 import { embedUrl } from './notes.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-/** @param {HTMLElement} root @param {{onClose?:()=>void}} [o] */
+/** @param {HTMLElement} root @param {{onClose?:()=>void, preferSafari?:(link:any)=>void}} [o] */
 export function createWebLayer(root, o = {}) {
   const el = document.createElement('div');
   el.id = 'web-layer'; el.hidden = true;
@@ -17,26 +18,24 @@ export function createWebLayer(root, o = {}) {
       <button class="wl-btn" data-w="reload" aria-label="重新載入" title="重新載入">${ICONS.reload}</button>
       <a class="wl-btn wl-safari" target="_blank" rel="noopener">${ICONS.open}<span>在 Safari 開啟</span></a>
     </div>
-    <p class="wl-hint">畫面一直空白或顯示「拒絕連線」？這個網站不允許內嵌，請按右上角「在 Safari 開啟」。</p>
+    <p class="wl-hint">畫面空白或顯示「拒絕連線」？<a class="wl-always" target="_blank" rel="noopener">以後都用 Safari 開</a></p>
     <iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; microphone; camera" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   root.append(el);
-  const fr = el.querySelector('iframe'), hint = el.querySelector('.wl-hint');
-  let cur = null, hintT = 0;
+  const fr = el.querySelector('iframe');
+  let cur = null;
 
   function open(link) {
     cur = link;
     el.querySelector('.wl-title').textContent = link.l || link.u;
     el.querySelector('.wl-safari').href = link.u;
-    hint.hidden = false; // 先顯示提示，網頁載入後幾秒收起（偵測不到別的網站有沒有被擋，只能這樣提醒）
-    clearTimeout(hintT);
-    fr.onload = () => { clearTimeout(hintT); hintT = setTimeout(() => { hint.hidden = true; }, 5000); };
+    el.querySelector('.wl-always').href = link.u;
     fr.src = embedUrl(link.u);
     el.hidden = false;
   }
   function close() {
     if (el.hidden) return;
-    el.hidden = true; cur = null; clearTimeout(hintT);
-    fr.onload = null; fr.src = 'about:blank'; // 換成空白才會停止影片聲音
+    el.hidden = true; cur = null;
+    fr.src = 'about:blank'; // 換成空白才會停止影片聲音
     o.onClose?.();
   }
   el.addEventListener('click', (e) => {
@@ -46,6 +45,8 @@ export function createWebLayer(root, o = {}) {
   });
   // 在 Safari 開啟之後，這一層就不需要了
   el.querySelector('.wl-safari').addEventListener('click', () => setTimeout(close, 300));
+  // 「以後都用 Safari 開」：一樣打開 Safari，並把這個網址記成用 Safari 開
+  el.querySelector('.wl-always').addEventListener('click', () => { const l = cur; o.preferSafari?.(l); setTimeout(close, 300); });
   const onKey = (e) => { if (e.key === 'Escape' && !el.hidden) { e.stopPropagation(); close(); } };
   addEventListener('keydown', onKey, true);
   // 書寫用的手勢不要穿過這一層

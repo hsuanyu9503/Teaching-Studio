@@ -1503,13 +1503,15 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       if (!caster) { web.open(l); return; }
       const v = await menuDialog({ title: l.l, items: [
         { v: 'pj', label: '在投影端顯示' },
-        { v: 'ipad', label: '在 iPad 上開啟（可以直接操作；學生要看請用螢幕鏡像）' },
+        l.s ? { v: 'sf', label: '在 iPad 上用 Safari 開啟' } : { v: 'ipad', label: '在 iPad 上開啟（可以直接操作；學生要看請用螢幕鏡像）' },
       ] });
       if (v === 'pj') showLink({ id: uid(), u: l.u, l: l.l });
       if (v === 'ipad') web.open(l);
+      if (v === 'sf') window.open(l.u, '_blank', 'noopener');
     },
   });
-  const web = createWebLayer(root);
+  // 網頁打不開（空白）時按「以後都用 Safari 開」：記到這個網址上
+  const web = createWebLayer(root, { preferSafari: (l) => { if (l.id) { notes.setMode(l.id, true); toast('這個網址以後都會用 Safari 開啟'); } } });
   /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
   let liveLink = null;
   function showLink(l) {
