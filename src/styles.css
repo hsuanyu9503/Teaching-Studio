@@ -177,6 +177,7 @@ input[type=checkbox]{width:26px;height:26px;accent-color:var(--acc)}
 /* 投影端 */
 .projector{position:fixed;inset:0;background:#000;overflow:hidden;color:#e8eef0}
 .projector canvas{position:absolute;left:0;top:0}
+#pj-laser{pointer-events:none}
 .projector.idle{cursor:none}
 #pj-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:24px;font-size:20px;line-height:1.6;background:rgba(0,0,0,.72)}
 #pj-msg h1{font-size:34px;margin:0 0 6px}

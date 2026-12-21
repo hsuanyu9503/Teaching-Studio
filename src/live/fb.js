@@ -177,3 +177,36 @@ export function listen(onData, onState, sub = '') {
   connect();
   return { close() { closed = true; clearTimeout(timer); es?.close(); }, reconnect() { es?.close(); retry = 0; connect(); } };
 }
+
+/**
+ * 給雷射筆這種「只要最新的」即時資料：不排隊，最多同時送 3 個請求（PUT 整個路徑）。
+ * 每次送的內容都包含最近一段時間的點，舊的請求比較晚到也沒關係（投影端用時間去掉重複、忽略舊的）。
+ * final()：等送出中的都完成再送，確保「放開」「清除」一定是最後一筆。
+ */
+export function createFastWriter(path) {
+  const inflight = new Set();
+  let queued, hasQueued = false, chain = Promise.resolve();
+  async function put(value) {
+    let t = await idToken();
+    const url = (tk) => `${base()}/${roomPath()}/${path}.json?auth=${encodeURIComponent(tk)}&print=silent`;
+    let r = await fetch(url(t), { method: 'PUT', body: JSON.stringify(value) });
+    if (r.status === 401) { t = await idToken(true); r = await fetch(url(t), { method: 'PUT', body: JSON.stringify(value) }); }
+  }
+  function go(value) {
+    const p = put(value).catch(() => { /* 下一筆會帶著同樣的點再送 */ }).finally(() => {
+      inflight.delete(p);
+      if (hasQueued && inflight.size < 3) { const v = queued; hasQueued = false; queued = undefined; go(v); }
+    });
+    inflight.add(p);
+  }
+  return {
+    send(value) { if (inflight.size < 3) go(value); else { queued = value; hasQueued = true; } },
+    final(value) {
+      hasQueued = false; queued = undefined;
+      const wait = Promise.allSettled([...inflight]);
+      chain = chain.then(() => wait).then(() => put(value)).catch(() => {});
+      return chain;
+    },
+  };
+}
+

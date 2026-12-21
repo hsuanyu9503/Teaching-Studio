@@ -18,7 +18,7 @@ export async function openProjector(root) {
   root.className = 'projector';
   try { localStorage.setItem('ts-device', 'projector'); } catch { /* ignore */ } // 安裝成應用程式後，從桌面圖示打開直接進投影畫面
   root.innerHTML = `
-    <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
+    <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas><canvas id="pj-laser"></canvas>
     <div id="pj-msg" hidden></div>
     <div id="pj-note" hidden></div>
     <div id="pj-timer" hidden></div>
@@ -30,8 +30,8 @@ export async function openProjector(root) {
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
   const $ = (id) => root.querySelector('#' + id);
-  const baseC = $('pj-base'), inkC = $('pj-ink');
-  const bctx = baseC.getContext('2d'), ictx = inkC.getContext('2d');
+  const baseC = $('pj-base'), inkC = $('pj-ink'), laserC = $('pj-laser');
+  const bctx = baseC.getContext('2d'), ictx = inkC.getContext('2d'), lctx = laserC.getContext('2d');
   let W = 0, H = 0, dpr = 1, closed = false;
   let tree = null, conn = null, state = 'idle';
   let bmp = null, job = null, renderT = 0; // PDF 點陣圖 {pageId, rect, canvas}
@@ -294,7 +294,7 @@ export async function openProjector(root) {
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     W = innerWidth; H = innerHeight;
-    for (const c of [baseC, inkC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
+    for (const c of [baseC, inkC, laserC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
     baseDirty = inkDirty = true;
     if (tree) placeStu();
   }
@@ -383,41 +383,58 @@ export async function openProjector(root) {
     for (const a of stuAct.values()) if (a.st && a.pts.length) paintLive(c, a.st, a.pts);
     drawMasks(c, pg);
     drawArea(c, pg);
-    if (laser) {
-      const now = performance.now();
-      // 大螢幕上的雷射粗一點，教室後面也看得到
-      if (laserAlive(laser, now)) paintLaser(c, laser, now, fitOf(pg).k / Math.max(1, Math.min(2, Math.min(W, H) / 700)));
-      else laser = null;
-    }
     c.restore();
   }
   // ---------- 雷射筆 ----------
-  // iPad 每 50ms 左右送一批最近 0.6 秒的點（t 是 iPad 的時間），網路上又會慢一點、快一點地到。
+  // iPad 每 35ms 左右送一批最近 0.4 秒的點（t 是 iPad 的時間），網路上又會慢一點、快一點地到。
   // 收到一批就畫出來會一跳一跳的，所以這裡稍微延後播放：每個點照 iPad 上畫的節奏排到
-  // 「t + 時鐘差 + 緩衝」播放，緩衝依最近幾批到達的間隔自動調整（約 0.1～0.35 秒）。
-  let laser = null, laserId = null, laserLast = -Infinity;
-  let lzOff = null, lzGaps = [], lzLastAt = 0;
+  // 「t + 時鐘差 + 緩衝」播放。緩衝跟著最近幾批到達的間隔調整：變慢時馬上加長，變快時慢慢縮短。
+  // 畫在自己的畫布上，每一幀只重畫雷射筆，不重畫整頁筆跡（舊電腦也不會掉幀）。
+  let laser = null, laserId = null, laserLast = -Infinity, laserN = -Infinity, laserShown = false;
+  let lzOff = null, lzGaps = [], lzLastAt = 0, lzDelay = 120;
   function laserSync() {
     const l = (tree?.on && tree.laser) || null, now = performance.now();
     if (!l) { if (laser?.down) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); } laserId = null; return; }
-    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); lzOff = null; lzGaps = []; lzLastAt = 0; }
-    const p = l.p || [], n = l.n || 0;
-    // 時鐘差（這台電腦 − iPad）：取最小值，等於「最快到達」那一批的延遲
-    lzOff = lzOff == null ? now - n : Math.min(lzOff, now - n);
-    if (lzLastAt) { lzGaps.push(now - lzLastAt); if (lzGaps.length > 8) lzGaps.shift(); }
+    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laserN = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); lzLastAt = 0; }
+    const n = l.n || 0;
+    if (n <= laserN) return; // 已經處理過，或是比較晚到的舊資料
+    laserN = n;
+    // 時鐘差（這台電腦 − iPad）：取最小值，等於「最快到達」那一批的延遲。跨筆畫保留（每一筆重新估計，
+    // 前幾批還在變動時會一頓一頓的）；差了 5 秒以上代表 iPad 重新整理過，重新估計
+    const off = now - n;
+    lzOff = lzOff == null || off - lzOff > 5000 ? off : Math.min(lzOff, off);
+    if (lzLastAt) { lzGaps.push(now - lzLastAt); if (lzGaps.length > 10) lzGaps.shift(); }
     lzLastAt = now;
-    const delay = Math.min(350, Math.max(100, (lzGaps.length ? Math.max(...lzGaps) : 120) + 40));
-    let added = false;
+    const target = Math.min(450, Math.max(70, (lzGaps.length ? Math.max(...lzGaps) : 80) + 35));
+    lzDelay = target > lzDelay ? target : lzDelay - Math.min(3, lzDelay - target);
+    const p = l.p || [];
     for (let i = 0; i + 2 < p.length; i += 3) {
       const t = p[i + 2];
       if (t <= laserLast) continue;
-      laserLast = t; added = true;
+      laserLast = t;
       // 播放時間不早於前一個點（太晚到的點，時間已經過了，就立刻畫出來）
       const prev = laser.pts.at(-1)?.[2] ?? -Infinity;
-      laser.pts.push([p[i], p[i + 1], Math.max(prev, t + lzOff + delay)]);
+      laser.pts.push([p[i], p[i + 1], Math.max(prev, t + lzOff + lzDelay)]);
     }
     if (laser.down && !l.d) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); }
-    if (added) inkDirty = true;
+  }
+  function drawLaser() {
+    if (!laser && !laserShown) return;
+    const c = lctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, laserC.width, laserC.height);
+    laserShown = false;
+    const pg = tree?.on && tree.page;
+    if (!laser || !pg) return;
+    const now = performance.now();
+    // 筆還壓著但很久沒收到新的點（例如 iPad 斷線）：當作放開，免得光點一直停在畫面上
+    if (laser.down && now - lzLastAt > 3000) { laser.down = false; laser.upAt = now; }
+    if (!laserAlive(laser, now)) { laser = null; return; }
+    const v = fitOf(pg);
+    setT(c, v);
+    c.save(); c.beginPath(); c.rect(0, 0, pg.w, pg.h); c.clip();
+    // 大螢幕上的雷射粗一點，教室後面也看得到
+    paintLaser(c, laser, now, v.k / Math.max(1, Math.min(2, Math.min(W, H) / 700)));
+    c.restore();
+    laserShown = true;
   }
   // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
   const maskA = new Map(); // id -> 遮罩目前的不透明度（1 = 完全蓋住）
@@ -473,7 +490,7 @@ export async function openProjector(root) {
     if (closed) return;
     // 畫圖出錯也不能讓迴圈停掉，否則投影端就不再更新
     try { if (baseDirty) { baseDirty = false; drawBase(); } } catch (e) { console.error(e); }
-    if (laser) inkDirty = true; // 雷射筆淡出要一直重畫
+    try { drawLaser(); } catch (e) { console.error(e); }
     try { if (inkDirty) { inkDirty = false; drawInk(); } } catch (e) { console.error(e); }
     requestAnimationFrame(frame);
   }
@@ -611,7 +628,7 @@ export async function openProjector(root) {
     conn?.close(); pjW?.stop();
     clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
-    freeCanvas(baseC); freeCanvas(inkC);
+    freeCanvas(baseC); freeCanvas(inkC); freeCanvas(laserC);
     removeEventListener('resize', resize); removeEventListener('ts-font', onFont);
     delete document.body.dataset.pjLive;
     removeEventListener('message', onYtMsg); ytReset();

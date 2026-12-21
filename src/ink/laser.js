@@ -50,8 +50,7 @@ export function paintLaser(c, tr, now, k) {
       c.strokeStyle = col; c.lineWidth = w / k;
       for (const gr of groups) {
         c.globalAlpha = a0 * (1 - (gr.b + .5) / B);
-        c.beginPath(); c.moveTo(gr.pts[0][0], gr.pts[0][1]);
-        for (let i = 1; i < gr.pts.length; i++) c.lineTo(gr.pts[i][0], gr.pts[i][1]);
+        curve(c, gr.pts);
         c.stroke();
       }
     }
@@ -67,4 +66,12 @@ export function paintLaser(c, tr, now, k) {
     c.beginPath(); c.arc(last[0], last[1], 2.4 / k, 0, 7); c.fill();
   }
   c.restore();
+}
+
+/** 經過各點中點的二次曲線：轉彎處圓滑、沒有折角（頭尾仍在原本的點上） */
+function curve(c, q) {
+  c.beginPath(); c.moveTo(q[0][0], q[0][1]);
+  if (q.length < 3) { for (let i = 1; i < q.length; i++) c.lineTo(q[i][0], q[i][1]); return; }
+  for (let i = 1; i < q.length - 1; i++) c.quadraticCurveTo(q[i][0], q[i][1], (q[i][0] + q[i + 1][0]) / 2, (q[i][1] + q[i + 1][1]) / 2);
+  const z = q[q.length - 1]; c.lineTo(z[0], z[1]);
 }
