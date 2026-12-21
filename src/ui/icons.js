@@ -30,6 +30,8 @@ export const ICONS = {
   tools: s('<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2"/><path d="M9.5 3.5h5M12 3.5v2"/>'),
   dots: s('<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>'),
   note: s('<path d="M5.5 3.5h13a1 1 0 011 1v10.5l-5 5h-9a1 1 0 01-1-1v-14.5a1 1 0 011-1z"/><path d="M14.5 20v-5h5"/><path d="M8.5 8.5h7M8.5 12h4.5"/>'),
+  close: s('<path d="M6 6l12 12M18 6L6 18"/>'),
+  reload: s('<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>'),
   open: s('<path d="M14 4.5h5.5V10"/><path d="M19.5 4.5L11 13"/><path d="M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/>'),
   text: s('<path d="M5 6.5V4.5h14v2"/><path d="M12 4.5v15"/><path d="M9 19.5h6"/>'),
   image: s('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9.5" r="1.8"/><path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4"/>'),

@@ -15,6 +15,7 @@ import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
 import * as tools from '../tools/tools.js';
 import { createNotes } from './notes.js';
+import { createWebLayer } from './weblayer.js';
 import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const PREF_KEY = 'ts-prefs-v1';
@@ -1040,6 +1041,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }, { passive: false });
   on(window, 'keydown', (e) => {
     if (e.target.closest?.('input,textarea,.dlg-wrap')) return;
+    if ($('web-layer')?.hidden === false) return; // 正在 iPad 上看網頁
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
@@ -1497,11 +1499,17 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     recs: (pid) => arrOf('note', pid),
     save: (pid) => { dirty.add(dk(NOTE, pid)); materialDirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 400); },
     casting: () => !!caster,
-    project: (l) => {
-      if (!caster) { toast('還沒開始投影'); return; }
-      showLink({ id: uid(), u: l.u, l: l.l });
+    openLink: async (l) => {
+      if (!caster) { web.open(l); return; }
+      const v = await menuDialog({ title: l.l, items: [
+        { v: 'pj', label: '在投影端顯示' },
+        { v: 'ipad', label: '在 iPad 上開啟（可以直接操作；學生要看請用螢幕鏡像）' },
+      ] });
+      if (v === 'pj') showLink({ id: uid(), u: l.u, l: l.l });
+      if (v === 'ipad') web.open(l);
     },
   });
+  const web = createWebLayer(root);
   /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
   let liveLink = null;
   function showLink(l) {
@@ -1874,7 +1882,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ytListen(false);
     if (stuArea) caster?.area(null);
     stuListen(false);
-    notes.destroy();
+    notes.destroy(); web.destroy();
     clearThumbCache();
     freeCanvas(scene); freeCanvas(live);
     root.innerHTML = '';

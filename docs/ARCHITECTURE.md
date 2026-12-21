@@ -21,7 +21,8 @@ src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
 src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freehand 參數、螢光筆 multiply）
 src/editor/editor.js       書寫畫面：輸入、手勢、翻頁、縮放、復原、PDF 圖層管理
 src/editor/sidebar.js      頁面縮圖側欄：跳頁、手指滑動捲動、按住 0.3 秒浮起後拖曳排序（其他縮圖即時讓位、邊緣自動捲動）
-src/editor/notes.js        每頁備註（文字／網址兩頁）；網址點一下打開（投影中在投影端打開）
+src/editor/notes.js        每頁備註（文字／網址兩頁）；網址點一下打開（投影中可選投影端或 iPad）
+src/editor/weblayer.js     在 iPad 上開網頁：疊在白板上的一層 iframe，可直接操作
 src/editor/addpages.js     用圖片或 PDF 新增頁面（圖片轉成一頁 PDF；PDF 勾選頁面）
 src/editor/pagepaint.js    空白頁格線、縮圖與封面算繪
 src/library/library.js     教材庫：新增教材、重新命名、刪除、匯出 PDF、備份／還原（桌機可把 PDF 拖進來建立教材）
@@ -264,8 +265,12 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 - 面板分「文字」「網址」兩頁（記住上次停在哪一頁）。網址頁貼上網址按「加入」（沒有 `https://` 會自動補上，一次貼好幾個也可以），
   就變成只顯示名稱的按鈕；名稱預設是「YouTube 影片」「Google 簡報」或網站名稱，鉛筆圖示可以改名稱，垃圾桶刪除。
 - 舊版把網址寫在文字裡的備註：打開網址頁時自動列出來（文字保留不動），之後改動就以新格式存。
-- 網址按鈕點一下就打開：沒有投影時在 iPad 開新分頁；投影中在投影端整個畫面打開，
-  iPad 下方出現「投影端正在顯示…［關閉，回到白板］」，按下去投影端就回到原本的頁面。
+- 網址按鈕點一下就打開：沒有投影時在 iPad 上疊一層開（`weblayer.js`，不跳去 Safari）；投影中先問
+  「在投影端顯示」或「在 iPad 上開啟」。投影端顯示時 iPad 下方出現「投影端正在顯示…［關閉，回到白板］」，
+  按下去投影端就回到原本的頁面。
+- iPad 上的網頁層：頂端「回到白板」「重新載入」「在 Safari 開啟」。互動網站（Kahoot、PhET 等）要讓學生看到，
+  用 iPad 的螢幕鏡像（AirPlay／HDMI）。不允許內嵌的網站會空白或顯示拒絕連線（跨網域偵測不到），
+  所以開啟時先顯示提示，載入後 5 秒收起；按「在 Safari 開啟」後這一層自動關閉。開著時白板的鍵盤快速鍵不作用。
 - 投影端用 iframe 內嵌：YouTube 轉成 `youtube-nocookie.com/embed`（自動播放、保留 `t=` 起始時間），
   Google 文件／試算表轉 `/preview`、簡報轉 `/embed`、雲端硬碟檔案轉 `/preview`、Vimeo 轉 player。
   其他網站直接內嵌；不允許被內嵌的網站，投影端上方有「點這裡在新分頁開啟」可在教室電腦上點。

@@ -411,3 +411,13 @@ body.pj-on #toast{display:none}
 .row-text small svg{width:14px;height:14px;stroke:currentColor;stroke-width:2;fill:none;stroke-linejoin:round}
 .card.row .card-more{margin-top:0}
 .lib-empty.small{margin:6vh auto}
+/* ---------- 在 iPad 上開網頁（疊在白板上） ---------- */
+#web-layer{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;background:var(--bar);touch-action:auto}
+.wl-bar{display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 8px) 6px calc(env(safe-area-inset-left) + 8px);border-bottom:1px solid var(--line)}
+.wl-title{flex:1;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px;padding:0 6px}
+.wl-btn{display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;border-radius:11px;color:var(--ink);text-decoration:none;white-space:nowrap;flex:none;box-shadow:0 0 0 1px var(--line);background:var(--bar);font-size:14px}
+.wl-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wl-bar [data-w=close]{background:var(--on);color:var(--onink);box-shadow:none}
+.wl-hint{margin:0;padding:6px 14px;font-size:13px;text-align:center;color:var(--mute);background:light-dark(#f4f6f7,#242528);border-bottom:1px solid var(--line)}
+#web-layer iframe{flex:1;width:100%;border:0;background:#fff;padding-bottom:env(safe-area-inset-bottom)}
+@media (max-width:600px){.wl-btn span{display:none}}

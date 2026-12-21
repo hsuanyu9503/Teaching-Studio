@@ -37,7 +37,7 @@ export const linksOf = (r) => (!r ? [] : Array.isArray(r.k) ? r.k : urlsIn(r.s).
  * @param {{
  *  root:HTMLElement, btn:HTMLButtonElement,
  *  page:()=>any, pageNo:()=>number, recs:(pid:string)=>any[], save:(pid:string)=>void,
- *  casting:()=>boolean, project:(link:{u:string,l:string})=>void,
+ *  casting:()=>boolean, openLink:(link:{u:string,l:string})=>void,
  * }} o
  */
 export function createNotes(o) {
@@ -76,7 +76,7 @@ export function createNotes(o) {
   function renderLinks() {
     const box = panel.querySelector('.nt-urls'); if (!box) return;
     const ls = linksOf(noteOf());
-    const where = o.casting() ? '投影端打開' : '';
+    const where = o.casting() ? '投影或 iPad' : '';
     box.innerHTML = ls.length ? ls.map((k) => editing === k.id
       ? `<form class="nt-row nt-edit" data-id="${esc(k.id)}"><input class="nt-name" value="${esc(k.l)}" maxlength="60" enterkeyhint="done" aria-label="名稱"><button class="nt-ok">完成</button></form>`
       : `<div class="nt-row" data-id="${esc(k.id)}"><a class="nt-url" href="${esc(k.u)}" target="_blank" rel="noopener" title="${esc(k.u)}"><span>${esc(k.l || guessLabel(k.u))}</span>${where ? `<small>${where}</small>` : ''}${ICONS.open}</a>`
@@ -138,11 +138,8 @@ export function createNotes(o) {
   });
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('a.nt-url');
-    // 投影中：不在 iPad 開，改在投影端打開
-    if (a) {
-      if (o.casting()) { e.preventDefault(); o.project({ u: a.getAttribute('href'), l: a.querySelector('span').textContent }); }
-      return;
-    }
+    // 不直接跳去 Safari：沒投影就在 iPad 上疊一層開；投影中可以選投影端或 iPad
+    if (a) { e.preventDefault(); o.openLink({ u: a.getAttribute('href'), l: a.querySelector('span').textContent }); return; }
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) {
       flushText();
