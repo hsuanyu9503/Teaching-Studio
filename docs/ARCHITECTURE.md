@@ -16,6 +16,7 @@ index.html                 進入點（PWA manifest 由 vite-plugin-pwa 產生�
 src/main.js                路由（#m-<id> 開教材、#projector 投影端，否則教材庫）、Service Worker 註冊
 src/lib/db.js              IndexedDB 包裝（stores: materials / files / ink / classes / lessons / sync）
 src/lib/store.js           備課檔的讀寫、PDF 匯入、刪除
+src/lib/folders.js         教材庫資料夾清單（含空資料夾）與同步用的三方合併
 src/lib/ids.js             全域唯一 id、筆畫 z 順序
 src/pdf/pdf.js             PDF.js 包裝：開檔快取、整頁或區塊算繪
 src/ink/stroke.js          筆畫幾何與繪製（原型移植：perfect-freehand 參數、螢光筆 multiply）
@@ -160,6 +161,7 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   | `c-<id>.json.gz` | 班級 |
   | `m-<id>.json.gz` | 教材（頁面清單）+ 範本筆跡 `ink`，有用到時加上 `priv`（範本的老師專用）、`mask`（遮罩）、`note`（備註） |
   | `l-<id>.json.gz` | 上課紀錄（班級專屬頁、`open`）+ 本班筆跡 `ink`，有用到時加上 `priv` |
+  | `s-folders.json.gz` | 教材庫的資料夾清單 `{ names }`（含空資料夾），名稱集合三方合併：兩邊都有的留下，只有一邊有而且上次同步時沒有的（新建立）留下，上次有、其中一邊沒有的（刪除或改名）拿掉。舊版 App 會忽略這個檔案 |
 
   `priv`、`mask` 和 `ink` 一樣以 id 三方合併；沒有用到時不放這兩個欄位，內容和以前完全相同（不會重新上傳）。
 
@@ -267,8 +269,9 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
 ## 教材庫管理（`src/library/library.js`）
 
 - 資料夾：只有一層，是教材上的名稱 `m.folder`（沒有 = 未分類），所以跟著教材同步、備份，不需要另外的資料表。
-  移動教材會更新 `updatedAt`，同步時新的一方勝出。還沒放教材的空資料夾只記在這台裝置（`localStorage['ts-folders']`），
-  放進教材後其他裝置才看得到。重新命名資料夾＝改所有教材的名稱；刪除資料夾＝教材移到未分類（教材不刪除）。
+  移動教材會更新 `updatedAt`，同步時新的一方勝出。使用者建立的資料夾清單（含空資料夾）在 `src/lib/folders.js`
+  （`localStorage['ts-folders']`），同步時是 `s-folders.json.gz`，完整備份裡是 `folders`（還原時加進來、不刪原有的）；
+  新增、改名、刪除資料夾後 1.5 秒自動同步。重新命名資料夾＝改所有教材的名稱；刪除資料夾＝教材移到未分類（教材不刪除）。
 - 上方一排資料夾標籤：全部、各資料夾（依名稱排序）、未分類（有資料夾而且有未分類的教材時才出現）、＋ 資料夾；
   目前打開的資料夾旁邊的「…」可以重新命名、刪除。在資料夾裡新增或拖入的教材會放進那個資料夾。
 - 搜尋（教材名稱與資料夾名稱）、排序（最近修改、名稱〔數字依大小〕、建立日期）、格狀／列表檢視；
