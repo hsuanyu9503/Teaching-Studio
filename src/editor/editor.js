@@ -2,6 +2,7 @@
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
 import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly, TEXT_SIZES, TEXT_BG, TEXT_LH, textPad, textHeight } from '../ink/stroke.js';
+import { LASER_COLORS, laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 import * as store from '../lib/store.js';
@@ -15,7 +16,6 @@ import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
 import * as tools from '../tools/tools.js';
 import { createNotes } from './notes.js';
-import { LASER_COLORS, laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const PREF_KEY = 'ts-prefs-v1';
