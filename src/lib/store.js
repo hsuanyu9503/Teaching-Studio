@@ -225,7 +225,7 @@ export async function deleteLesson(id) {
 /** 備註的存檔格式 */
 export const noteData = (r) => {
   const o = { id: r.id, z: r.z, t: 'note', s: r.s || '' };
-  if (Array.isArray(r.k)) o.k = r.k.map((k) => ({ id: k.id, u: k.u, l: k.l || '' }));
+  if (Array.isArray(r.k)) o.k = r.k.map((k) => ({ id: k.id, u: k.u, l: k.l || '', ...(k.s ? { s: 1 } : {}) })); // s：用 Safari 開
   return o;
 };
 /** 遮罩紀錄的存檔格式 */
