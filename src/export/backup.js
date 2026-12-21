@@ -1,9 +1,10 @@
 // 完整備份與還原。備份檔是標準 zip：
-//   backup.json          所有教材、班級、上課紀錄、筆跡、檔案資訊
+//   backup.json          所有教材、班級、上課紀錄、筆跡、檔案資訊、資料夾清單
 //   files/<id>.pdf       PDF 原檔
 // 還原時「合併」：備份裡的項目加入這台裝置；同一個 id 已存在時，以備份的版本取代。
 import * as db from '../lib/db.js';
 import { makeZip, readZip } from './zip.js';
+import { getFolders, setFolders } from '../lib/folders.js';
 
 export const FORMAT = 'teaching-studio-backup';
 export const FORMAT_VERSION = 1;
@@ -39,6 +40,7 @@ export async function exportBackup(progress, ids) {
     materials: materials.map(({ cover, ...m }) => m), // 封面可重新產生，不放進備份
     classes, lessons, ink,
     files: files.map(({ blob, ...f }) => f),
+    ...(ids ? {} : { folders: getFolders() }), // 資料夾清單（含空資料夾）；只備份部分教材時不放
   };
   const entries = [{ name: 'backup.json', data: JSON.stringify(data) }];
   for (const f of files) entries.push({ name: `files/${f.id}.pdf`, data: f.blob });
@@ -88,6 +90,7 @@ export async function readBackup(file) {
       ];
       // 分批寫入，避免單一 transaction 太大
       for (let i = 0; i < ops.length; i += 500) await db.batch(ops.slice(i, i + 500));
+      if (Array.isArray(data.folders)) setFolders([...getFolders(), ...data.folders]); // 加進來，不刪掉這台裝置原有的
       db.persist();
     },
   };

@@ -7,6 +7,7 @@ import { closeAll } from '../pdf/pdf.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
 import * as fb from '../live/fb.js';
+import { getFolders, setFolders } from '../lib/folders.js';
 import { ICONS } from '../ui/icons.js';
 import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
@@ -56,12 +57,12 @@ export async function openLibrary(root, hooks) {
 
   // ---------- 管理：資料夾、搜尋、排序、檢視方式、多選 ----------
   // 這些選擇記在這台裝置；資料夾本身是教材上的名稱（m.folder），會跟著同步。
-  // 還沒放教材的空資料夾只記在這台裝置（ts-folders），放進教材後才會出現在其他裝置。
-  const PREF = 'ts-lib', FOLDERS = 'ts-folders';
+  // 使用者建立的資料夾清單（含空資料夾）在 lib/folders.js，也會跟著同步。
+  const PREF = 'ts-lib';
   const loadJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
   const saveJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
   const pref = { folder: '*', sort: 'updated', view: 'grid', ...loadJ(PREF, {}) };
-  let extraFolders = loadJ(FOLDERS, []);
+  let extraFolders = getFolders();
   let query = '', selecting = false;
   const selected = new Set();
   let all = [], lessonMap = new Map(), classNames = new Map();
@@ -108,6 +109,7 @@ export async function openLibrary(root, hooks) {
     const [list, lessons, classes] = await Promise.all([store.listMaterials(), store.listLessons(), store.listClasses()]);
     if (closed) return;
     all = list;
+    extraFolders = getFolders(); // 同步後可能多了別台裝置建立的資料夾
     classNames = new Map(classes.map((c) => [c.id, c.name]));
     lessonMap = new Map();
     for (const l of lessons) { if (!lessonMap.has(l.materialId)) lessonMap.set(l.materialId, []); lessonMap.get(l.materialId).push(l.classId); }
@@ -189,7 +191,7 @@ export async function openLibrary(root, hooks) {
   async function newFolder() {
     const t = await askFolderName('新增資料夾');
     if (!t) return null;
-    extraFolders = [...new Set([...extraFolders, t])]; saveJ(FOLDERS, extraFolders);
+    extraFolders = [...new Set([...extraFolders, t])]; setFolders(extraFolders); cloud.schedule(1500);
     return t;
   }
   /** 選資料夾（移動教材用）：回傳名稱，'' = 未分類，null = 取消 */
@@ -222,14 +224,14 @@ export async function openLibrary(root, hooks) {
       const v = await menuDialog({ title: `資料夾「${f}」`, items: [{ v: 'rename', label: '重新命名' }, { v: 'del', label: '刪除資料夾', danger: true }] });
       if (v === 'rename') {
         const t = await askFolderName('重新命名資料夾', f); if (!t || t === f) return;
-        extraFolders = extraFolders.map((x) => (x === f ? t : x)); saveJ(FOLDERS, extraFolders);
+        extraFolders = extraFolders.map((x) => (x === f ? t : x)); setFolders(extraFolders); cloud.schedule(1500);
         await store.setMaterialFolder(all.filter((m) => m.folder === f).map((m) => m.id), t);
         pref.folder = t; savePref(); await render();
       }
       if (v === 'del') {
         const ok = await confirmDialog({ title: `刪除資料夾「${f}」？`, body: n ? `裡面的 ${n} 份教材會移到「未分類」，教材本身不會被刪除。` : '這個資料夾是空的。', ok: '刪除資料夾', danger: true });
         if (!ok) return;
-        extraFolders = extraFolders.filter((x) => x !== f); saveJ(FOLDERS, extraFolders);
+        extraFolders = extraFolders.filter((x) => x !== f); setFolders(extraFolders); cloud.schedule(1500);
         await store.setMaterialFolder(all.filter((m) => m.folder === f).map((m) => m.id), '');
         pref.folder = '*'; savePref(); await render();
       }

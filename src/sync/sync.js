@@ -5,6 +5,7 @@
 //   c-<id>.json.gz    班級
 //   m-<id>.json.gz    教材（頁面清單 + 範本筆跡）
 //   l-<id>.json.gz    上課紀錄（班級專屬頁 + 本班筆跡）
+//   s-folders.json.gz 教材庫的資料夾清單（含空資料夾；名稱的集合，三方合併）
 //
 // 每個項目在 `sync` store 記下上次同步時的雲端版本、內容雜湊、筆畫與頁面 id。
 // 比對後：只有本機變 → 上傳；只有雲端變 → 下載；兩邊都變 → 合併（以筆畫 id 三方合併，
@@ -14,6 +15,7 @@ import * as db from '../lib/db.js';
 import * as store from '../lib/store.js';
 import * as drive from './drive.js';
 import * as auth from './auth.js';
+import { getFolders, setFolders, mergeFolders } from '../lib/folders.js';
 
 const LAST = 'ts-sync-last';
 const ORDER = 'cml';
@@ -40,7 +42,7 @@ export function setOpen(keys) { openKeys.clear(); for (const k of keys) openKeys
 // ---------- 序列化 ----------
 const nameOf = (key) => key[0] === 'f' ? `f-${key.slice(2)}.pdf` : `${key[0]}-${key.slice(2)}.json.gz`;
 function keyOf(name) {
-  const m = /^([fcml])-(.+?)\.(pdf|json\.gz)$/.exec(name);
+  const m = /^([fcmls])-(.+?)\.(pdf|json\.gz)$/.exec(name);
   return m ? `${m[1]}:${m[2]}` : null;
 }
 async function sha(str) {
@@ -270,7 +272,10 @@ async function run() {
       }
     }
 
-    // 3) 刪除的 PDF：還有教材用到就補回來，沒有就跟著刪
+    // 3) 資料夾清單（空資料夾也要出現在其他裝置）
+    if (await syncFolders(R.get('s:folders'), E.get('s:folders'), putE)) localChanged = true;
+
+    // 4) 刪除的 PDF：還有教材用到就補回來，沒有就跟著刪
     const used = new Set((await db.getAll('materials')).flatMap((m) => m.fileIds || []));
     L = await gatherLocal();
     for (const k of fileLater) {
@@ -293,6 +298,42 @@ async function run() {
     const authErr = e instanceof drive.AuthError;
     set({ state: authErr ? 'auth' : 'error', detail: '', error: authErr ? '' : (e?.message || String(e)), rev: status.rev + (localChanged ? 1 : 0) });
   }
+}
+/**
+ * 資料夾清單：一個名稱集合，跟其他項目一樣比對「本機變了／雲端變了」，兩邊都變就三方合併。
+ * @returns {Promise<boolean>} 本機清單有沒有改變
+ */
+async function syncFolders(Rf, Ent, putE) {
+  const local = getFolders();
+  const ls = JSON.stringify({ kind: 'folders', v: 1, names: local });
+  const lh = await sha(ls);
+  const lChanged = !Ent || Ent.hash !== lh;
+  const rChanged = !!Rf && (!Ent || Ent.version !== Rf.version);
+  const up = async (names, remoteId) => {
+    set({ detail: '正在上傳資料夾…' });
+    const s = JSON.stringify({ kind: 'folders', v: 1, names });
+    const r = await drive.upload({ id: remoteId, name: nameOf('s:folders'), blob: await gz(s), mimeType: 'application/gzip' });
+    await putE({ key: 's:folders', remoteId: r.id, version: r.version, hash: await sha(s), names });
+  };
+  if (!Rf) {
+    // 雲端還沒有（或被刪了）：本機有資料夾才上傳
+    if (local.length || Ent) await up(local, undefined);
+    return false;
+  }
+  if (!lChanged && !rChanged) return false;
+  if (!rChanged) { await up(local, Rf.id); return false; }
+  set({ detail: '正在下載資料夾…' });
+  const rp = await ungz(await drive.download(Rf.id));
+  const remote = mergeFolders(Array.isArray(rp?.names) ? rp.names : [], [], []); // 整理（排序、去重複）
+  const names = lChanged ? mergeFolders(local, remote, Ent?.names) : remote;
+  const changed = JSON.stringify(names) !== JSON.stringify(local);
+  setFolders(names);
+  if (JSON.stringify(names) !== JSON.stringify(remote)) await up(names, Rf.id); // 合併後跟雲端不同：上傳
+  else {
+    const s = JSON.stringify({ kind: 'folders', v: 1, names });
+    await putE({ key: 's:folders', remoteId: Rf.id, version: Rf.version, hash: await sha(s), names });
+  }
+  return changed;
 }
 const label = (kind) => ({ c: '班級', m: '教材', l: '上課紀錄' })[kind];
 
