@@ -80,7 +80,7 @@ export function createNotes(o) {
     box.innerHTML = ls.length ? ls.map((k) => editing === k.id
       ? `<form class="nt-row nt-edit" data-id="${esc(k.id)}"><input class="nt-name" value="${esc(k.l)}" maxlength="60" enterkeyhint="done" aria-label="名稱"><button class="nt-ok">完成</button></form>`
       : `<div class="nt-row" data-id="${esc(k.id)}"><a class="nt-url" href="${esc(k.u)}" target="_blank" rel="noopener" title="${esc(k.u)}"><span>${esc(k.l || guessLabel(k.u))}</span>${where ? `<small>${where}</small>` : ''}${ICONS.open}</a>`
-        + `<button class="nt-mode${k.s ? ' sf' : ''}" data-a="mode" aria-label="開啟方式：${k.s ? 'Safari' : 'App 內'}（點一下切換）" title="點一下切換：App 內／Safari">${k.s ? 'Safari' : 'App 內'}</button>`
+        + `<button class="nt-mode${k.s ? ' sf' : ''}" data-a="mode" aria-label="開啟方式：${k.s ? 'Safari' : 'App'}（點一下切換）" title="點一下切換：App／Safari">${k.s ? 'Safari' : 'App'}</button>`
         + `<button class="nt-ic" data-a="rename" aria-label="改名稱" title="改名稱">${ICONS.pen}</button><button class="nt-ic" data-a="del" aria-label="刪除網址" title="刪除">${ICONS.trash}</button></div>`).join('')
       : '<p class="nt-empty">還沒有網址。在下面貼上網址，就會變成可以點的按鈕。</p>';
     const inp = box.querySelector('.nt-name');
@@ -139,7 +139,7 @@ export function createNotes(o) {
   });
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('a.nt-url');
-    // 每個網址可以設定「App 內」（疊一層開，可以直接操作）或「Safari」（不允許內嵌的網站）
+    // 每個網址可以設定「App」（疊一層開，可以直接操作）或「Safari」（不允許內嵌的網站）
     // 沒投影且設成 Safari：讓連結照常開新分頁；其他情況交給編輯器（投影中可選投影端或 iPad）
     if (a) {
       const k = linksOf(noteOf()).find((x) => x.id === a.closest('.nt-row').dataset.id);
