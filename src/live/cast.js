@@ -15,7 +15,7 @@
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
 //   tool: { timer: {run, ms, done} | null,  課堂工具：倒數計時（ms = 送出當下的剩餘時間）
 //           show: {k:'pick', id, who, pool} | {k:'groups', id, groups} | null } | null
-//   link: { id, u, l,                       老師在投影端打開的連結（投影端以內嵌畫面顯示）
+//   link: { id, u, l, w?,                   老師在投影端打開的連結（投影端以內嵌畫面顯示；w=1：開新視窗，給不允許內嵌的網站）
 //           q?: { <n>: { a, v? } },         iPad 的影片遙控指令，投影端依 n 順序執行
 //           st?: { id, q, t, d, p, m, v } } | null   投影端回報的影片狀態（已執行到第幾個指令、秒數、長度、播放中、靜音、音量）
 //   area: { pid, r:[x0,y0,x1,y1] } | null   學生書寫區（老師在 iPad 拉出來的範圍；投影端只在這頁、這個範圍裡接受書寫）
@@ -122,7 +122,7 @@ export function createCaster() {
     /** 課堂工具（計時器、抽籤、分組結果） */
     tool(st) { w.update({ tool: st && (st.timer || st.show) ? st : null }); },
     /** 在投影端打開連結（null = 關閉） */
-    link(st) { w.update({ link: st ? { id: st.id, u: st.u, l: st.l || '' } : null }); },
+    link(st) { w.update({ link: st ? { id: st.id, u: st.u, l: st.l || '', ...(st.w ? { w: 1 } : {}) } : null }); },
     /** 投影端的影片播放／暫停（n 每次加一，投影端看到新的 n 才執行） */
     linkCmd(id, a, n) { w.update({ 'link/cmd': { id, a, n } }); },
     /** 影片遙控指令（依序執行）：a = play|pause|seek|restart|mute|unmute|vol，v = 秒數或音量 */

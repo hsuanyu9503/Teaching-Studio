@@ -1528,7 +1528,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         { v: 'pj', label: '在投影端顯示' },
         l.s ? { v: 'sf', label: '在 iPad 上用 Safari 開啟' } : { v: 'ipad', label: '在 iPad 上開啟（可以直接操作；學生要看請用螢幕鏡像）' },
       ] });
-      if (v === 'pj') showLink({ id: uid(), u: l.u, l: l.l });
+      if (v === 'pj') showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
       if (v === 'ipad') web.open(l);
       if (v === 'sf') window.open(l.u, '_blank', 'noopener');
     },
@@ -1550,7 +1550,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ytSt = video ? { t: 0, d: 0, p: 1, m: 0, v: 100, at: performance.now(), known: false } : null;
     ytQN = 0; seeking = false;
     ytRender();
-    if (l) { bar.querySelector('.ll-row span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
+    if (l) { bar.querySelector('.ll-row span').textContent = `${l.w ? '投影端開了新視窗' : '投影端正在顯示'}：${l.l}`; toast(l.w ? '已在投影端開新視窗' : '已在投影端打開'); }
     if (video) notes.close(); // 備註面板會蓋住影片控制列
   }
   const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);

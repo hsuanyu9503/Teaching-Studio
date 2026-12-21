@@ -23,7 +23,14 @@ export function laserAlive(tr, now) {
  * @param {CanvasRenderingContext2D} c
  */
 export function paintLaser(c, tr, now, k) {
-  const p = tr.pts; if (!p.length) return;
+  // 投影端的點帶「之後才要播放」的時間：只畫到現在為止的點，筆尖在前後兩點之間內插，移動才會平順
+  let p = tr.pts, n = p.length;
+  while (n && p[n - 1][2] > now) n--;
+  if (!n) return;
+  if (n < p.length) {
+    const a = p[n - 1], b = p[n], f = (now - a[2]) / Math.max(1, b[2] - a[2]);
+    p = p.slice(0, n); p.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, now]);
+  }
   const last = p[p.length - 1];
   c.save();
   c.lineCap = 'round'; c.lineJoin = 'round';
@@ -50,7 +57,7 @@ export function paintLaser(c, tr, now, k) {
     }
   }
   // 筆尖的圓點（放開後淡掉）
-  const fade = tr.down ? 1 : Math.max(0, 1 - (now - tr.upAt) / (tr.m === 'dot' ? 350 : 250));
+  const fade = tr.down ? 1 : Math.min(1, Math.max(0, 1 - (now - tr.upAt) / (tr.m === 'dot' ? 350 : 250)));
   if (fade > .01) {
     c.globalAlpha = .3 * fade; c.fillStyle = tr.c;
     c.beginPath(); c.arc(last[0], last[1], 13 / k, 0, 7); c.fill();
