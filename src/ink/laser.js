@@ -23,7 +23,19 @@ export function laserAlive(tr, now) {
  * @param {CanvasRenderingContext2D} c
  */
 export function paintLaser(c, tr, now, k) {
-  const p = tr.pts; if (!p.length) return;
+  // 投影端的點帶「之後才要播放」的時間：只畫到現在為止的點，筆尖在前後兩點之間內插，移動才會平順
+  let p = tr.pts, n = p.length;
+  while (n && p[n - 1][2] > now) n--;
+  if (!n) return;
+  if (n < p.length) {
+    const a = p[n - 1], b = p[n], f = (now - a[2]) / Math.max(1, b[2] - a[2]);
+    p = p.slice(0, n); p.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, now]);
+  } else if (tr.ex && tr.down && n > 1 && now > (tr.known ?? Infinity)) {
+    // 資料還沒到（網路慢了一下）：照最後的速度往前推一點，最多 tr.ex 毫秒，筆尖不會停住。
+    // 已經知道筆停住了（tr.known 之前都沒有新的點）就不推
+    const a = p[n - 2], b = p[n - 1], dt = Math.min(tr.ex, now - Math.max(b[2], tr.known)), span = b[2] - a[2];
+    if (dt > 0 && span > 0 && span < 120 && tr.known - b[2] < 40) { const f = dt / span; p = p.slice(); p.push([b[0] + (b[0] - a[0]) * f, b[1] + (b[1] - a[1]) * f, now]); }
+  }
   const last = p[p.length - 1];
   c.save();
   c.lineCap = 'round'; c.lineJoin = 'round';
@@ -43,14 +55,13 @@ export function paintLaser(c, tr, now, k) {
       c.strokeStyle = col; c.lineWidth = w / k;
       for (const gr of groups) {
         c.globalAlpha = a0 * (1 - (gr.b + .5) / B);
-        c.beginPath(); c.moveTo(gr.pts[0][0], gr.pts[0][1]);
-        for (let i = 1; i < gr.pts.length; i++) c.lineTo(gr.pts[i][0], gr.pts[i][1]);
+        curve(c, gr.pts);
         c.stroke();
       }
     }
   }
   // 筆尖的圓點（放開後淡掉）
-  const fade = tr.down ? 1 : Math.max(0, 1 - (now - tr.upAt) / (tr.m === 'dot' ? 350 : 250));
+  const fade = tr.down ? 1 : Math.min(1, Math.max(0, 1 - (now - tr.upAt) / (tr.m === 'dot' ? 350 : 250)));
   if (fade > .01) {
     c.globalAlpha = .3 * fade; c.fillStyle = tr.c;
     c.beginPath(); c.arc(last[0], last[1], 13 / k, 0, 7); c.fill();
@@ -60,4 +71,12 @@ export function paintLaser(c, tr, now, k) {
     c.beginPath(); c.arc(last[0], last[1], 2.4 / k, 0, 7); c.fill();
   }
   c.restore();
+}
+
+/** 經過各點中點的二次曲線：轉彎處圓滑、沒有折角（頭尾仍在原本的點上） */
+function curve(c, q) {
+  c.beginPath(); c.moveTo(q[0][0], q[0][1]);
+  if (q.length < 3) { for (let i = 1; i < q.length; i++) c.lineTo(q[i][0], q[i][1]); return; }
+  for (let i = 1; i < q.length - 1; i++) c.quadraticCurveTo(q[i][0], q[i][1], (q[i][0] + q[i + 1][0]) / 2, (q[i][1] + q[i + 1][1]) / 2);
+  const z = q[q.length - 1]; c.lineTo(z[0], z[1]);
 }

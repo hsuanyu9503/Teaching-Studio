@@ -19,7 +19,7 @@ export function createWebLayer(root, o = {}) {
       <a class="wl-btn wl-safari" target="_blank" rel="noopener">${ICONS.open}<span>在 Safari 開啟</span></a>
     </div>
     <p class="wl-hint">畫面空白或顯示「拒絕連線」？<a class="wl-always" target="_blank" rel="noopener">以後都用 Safari 開</a></p>
-    <iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; microphone; camera" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+    <iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; microphone; camera" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   root.append(el);
   const fr = el.querySelector('iframe');
   let cur = null;

@@ -6,6 +6,7 @@ import { confirmDialog, promptDialog, menuDialog, toast, hideToast, saveFileDial
 import { closeAll } from '../pdf/pdf.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
+import * as fb from '../live/fb.js';
 import { ICONS } from '../ui/icons.js';
 import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
@@ -420,7 +421,7 @@ export async function openLibrary(root, hooks) {
     if (!auth.token()) { connectAndSync(); return; }
     const v = await menuDialog({ title: `${st.account?.email || 'Google 雲端硬碟'}${st.lastAt ? `\n上次同步 ${fmtDate(st.lastAt)} ${hm(st.lastAt)}` : ''}`, items: [
       { v: 'sync', label: '立即同步' },
-      { v: 'off', label: '中斷連線（這台裝置）', danger: true },
+      { v: 'off', label: '登出', danger: true },
     ] });
     if (v === 'sync') {
       await cloud.sync();
@@ -428,8 +429,8 @@ export async function openLibrary(root, hooks) {
       toast(s2.state === 'idle' ? '同步完成' : s2.state === 'error' ? '同步失敗：' + s2.error : '需要重新連線', s2.state === 'idle' ? 2000 : 6000);
     }
     if (v === 'off') {
-      const ok = await confirmDialog({ title: '中斷雲端同步？', body: '這台裝置不再同步。這台裝置和雲端硬碟上的資料都會保留；之後重新連線會自動合併。', ok: '中斷連線', danger: true });
-      if (ok) { await cloud.disconnect(); toast('已中斷連線'); }
+      const ok = await confirmDialog({ title: `登出 ${st.account?.email || 'Google 帳號'}？`, body: '登出後這台裝置不再同步，也不能投影。這台裝置和雲端硬碟上的教材都會保留；之後重新登入會自動合併。', ok: '登出', danger: true });
+      if (ok) { await cloud.disconnect(); fb.signOut(); toast('已登出'); }
     }
   };
 
