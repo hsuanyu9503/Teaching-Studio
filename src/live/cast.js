@@ -10,7 +10,7 @@
 //           s: { <strokeId>: stroke },   目前圖層的筆跡（不含老師專用）
 //           k: { <maskId>: {r, c, l, o} } }, 遮罩（o = 已掀開）
 //   live: { t, c, s, p } | null,     正在畫的筆畫
-//   laser: { id, c, m, d, n, p:[x,y,t,…] } | null   雷射筆（不存檔，獨立通道 PUT）：id 每一筆換新、c 顏色、
+//   laser: { id, c, m, d, n, p:[x,y,t,…] } | null   雷射筆（不存檔，獨立通道 PUT，每 25ms）：id 每一筆換新、c 顏色、
 //                                    m trail|dot、d 1 = 筆還壓著、n = 送出當下 iPad 的時間、p = 最近 0.4 秒的點（t 是 iPad 的時間）
 //   view: [x0, y0, x1, y1] | null,   老師放大時看到的範圍（世界座標）
 //   tool: { timer: {run, ms, done} | null,  課堂工具：倒數計時（ms = 送出當下的剩餘時間）
@@ -102,14 +102,15 @@ export function createCaster() {
           liveOn = true; liveT = t; liveLen = d.pts.length;
         }
       } else if (liveOn) { up.live = null; liveOn = false; liveLen = -1; }
-      // 雷射筆：每 35ms 最多送一次最近 0.4 秒的點（投影端用 t 去掉重複的點，掉一兩次也不會斷線）。
+      // 雷射筆：每 25ms 最多送一次最近 0.4 秒的點（投影端用 t 去掉重複的點，掉一兩次也不會斷線）。
       // 走獨立的通道、可以同時送好幾個請求，網路慢的時候也不會一大批一大批地到
       const L = st.laser;
       if (L && L.pts.length) {
         if (!laserIds.has(L)) laserIds.set(L, ++laserN + '-' + Math.round(t));
-        const last = L.pts[L.pts.length - 1], key = `${laserIds.get(L)}|${last[2]}|${L.down ? 1 : 0}`;
+        // 筆壓著但沒移動時也每 25ms 送一次：投影端才知道「筆停住了」，不是網路慢了
+        const last = L.pts[L.pts.length - 1], key = `${laserIds.get(L)}|${last[2]}|${L.down ? 'd' + Math.floor(t / 25) : 'u'}`;
         const upNow = laserDown && !L.down;
-        if (key !== laserKey && (t - laserT > 35 || upNow)) {
+        if (key !== laserKey && (t - laserT > 25 || upNow)) {
           const p = [];
           for (const q of L.pts) if (t - q[2] < 400) p.push(Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10, Math.round(q[2]));
           if (!p.length) p.push(Math.round(last[0] * 10) / 10, Math.round(last[1] * 10) / 10, Math.round(last[2]));

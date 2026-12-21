@@ -386,16 +386,17 @@ export async function openProjector(root) {
     c.restore();
   }
   // ---------- 雷射筆 ----------
-  // iPad 每 35ms 左右送一批最近 0.4 秒的點（t 是 iPad 的時間），網路上又會慢一點、快一點地到。
+  // iPad 每 25ms 左右送一批最近 0.4 秒的點（t 是 iPad 的時間），網路上又會慢一點、快一點地到。
   // 收到一批就畫出來會一跳一跳的，所以這裡稍微延後播放：每個點照 iPad 上畫的節奏排到
-  // 「t + 時鐘差 + 緩衝」播放。緩衝跟著最近幾批到達的間隔調整：變慢時馬上加長，變快時慢慢縮短。
+  // 「t + 時鐘差 + 緩衝」播放。緩衝盡量短（大多數批次來得及就好，上限 0.3 秒），
+  // 點還沒到時筆尖照目前的速度往前推一點（最多 80ms），不會停住。
   // 畫在自己的畫布上，每一幀只重畫雷射筆，不重畫整頁筆跡（舊電腦也不會掉幀）。
   let laser = null, laserId = null, laserLast = -Infinity, laserN = -Infinity, laserShown = false;
-  let lzOff = null, lzGaps = [], lzLastAt = 0, lzDelay = 120;
+  let lzOff = null, lzLate = [], lzLastAt = 0, lzDelay = 80;
   function laserSync() {
     const l = (tree?.on && tree.laser) || null, now = performance.now();
     if (!l) { if (laser?.down) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); } laserId = null; return; }
-    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laserN = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); lzLastAt = 0; }
+    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laserN = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); laser.ex = 80; lzLastAt = 0; }
     const n = l.n || 0;
     if (n <= laserN) return; // 已經處理過，或是比較晚到的舊資料
     laserN = n;
@@ -403,10 +404,13 @@ export async function openProjector(root) {
     // 前幾批還在變動時會一頓一頓的）；差了 5 秒以上代表 iPad 重新整理過，重新估計
     const off = now - n;
     lzOff = lzOff == null || off - lzOff > 5000 ? off : Math.min(lzOff, off);
-    if (lzLastAt) { lzGaps.push(now - lzLastAt); if (lzGaps.length > 10) lzGaps.shift(); }
     lzLastAt = now;
-    const target = Math.min(450, Math.max(70, (lzGaps.length ? Math.max(...lzGaps) : 80) + 35));
-    lzDelay = target > lzDelay ? target : lzDelay - Math.min(3, lzDelay - target);
+    // 緩衝：這一批比「最快的那一批」晚到多少。取最近 24 批的第 90 百分位 + 一次送出的間隔，
+    // 大多數的點都來得及照節奏播放；偶爾特別慢的那一批不拉長整體延遲（筆尖往前推一點補過去）
+    lzLate.push(off - lzOff); if (lzLate.length > 24) lzLate.shift();
+    const sorted = [...lzLate].sort((a, b) => a - b);
+    const target = Math.min(300, Math.max(30, sorted[Math.floor((sorted.length - 1) * .9)] + 30));
+    lzDelay = target > lzDelay ? lzDelay + Math.min(20, target - lzDelay) : lzDelay - Math.min(8, lzDelay - target);
     const p = l.p || [];
     for (let i = 0; i + 2 < p.length; i += 3) {
       const t = p[i + 2];
@@ -416,6 +420,7 @@ export async function openProjector(root) {
       const prev = laser.pts.at(-1)?.[2] ?? -Infinity;
       laser.pts.push([p[i], p[i + 1], Math.max(prev, t + lzOff + lzDelay)]);
     }
+    laser.known = n + lzOff + lzDelay; // 這個時間之前 iPad 的狀況都知道了（之後還沒收到）
     if (laser.down && !l.d) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); }
   }
   function drawLaser() {

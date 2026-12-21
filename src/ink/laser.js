@@ -30,6 +30,11 @@ export function paintLaser(c, tr, now, k) {
   if (n < p.length) {
     const a = p[n - 1], b = p[n], f = (now - a[2]) / Math.max(1, b[2] - a[2]);
     p = p.slice(0, n); p.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, now]);
+  } else if (tr.ex && tr.down && n > 1 && now > (tr.known ?? Infinity)) {
+    // 資料還沒到（網路慢了一下）：照最後的速度往前推一點，最多 tr.ex 毫秒，筆尖不會停住。
+    // 已經知道筆停住了（tr.known 之前都沒有新的點）就不推
+    const a = p[n - 2], b = p[n - 1], dt = Math.min(tr.ex, now - Math.max(b[2], tr.known)), span = b[2] - a[2];
+    if (dt > 0 && span > 0 && span < 120 && tr.known - b[2] < 40) { const f = dt / span; p = p.slice(); p.push([b[0] + (b[0] - a[0]) * f, b[1] + (b[1] - a[1]) * f, now]); }
   }
   const last = p[p.length - 1];
   c.save();
