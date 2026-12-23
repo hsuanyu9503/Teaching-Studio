@@ -293,8 +293,9 @@ scripts/copy-pdfjs.mjs     把 PDF.js 的 cmaps / 標準字型 / wasm 複製到 
   原畫面中間顯示「已在新視窗開啟」。iPad 按「關閉」、換別的網址或停止投影時，投影端關掉這個視窗
   （所以不切斷 opener：`opener = null` 之後就關不掉了）。瀏覽器擋彈出式視窗時顯示說明與「開啟網頁」按鈕；
   在網址列允許一次之後就會自動開。
-  投影中先問：一般網址（App、非 YouTube）預設「投影端和 iPad 都打開（各自操作）」，另有「只在投影端顯示」「只在 iPad 上開啟」；
-  YouTube 與 Safari 網址是「在投影端顯示」或「在 iPad 上開啟／用 Safari 開啟」（YouTube 兩邊都開會有兩份聲音，改由 iPad 遙控）。
+  投影中打開網址時跳出勾選對話框：「投影端」「iPad」兩個勾選（至少勾一個才能按「開啟」）。
+  每種網址記住上次的勾選（localStorage `ts-linkopen`，分 app／yt／sf），預設：一般網址兩個都勾，YouTube 與 Safari 網址只勾投影端。
+  Safari 網址勾 iPad = 在 iPad 用 Safari 開；YouTube 兩個都勾會提醒聲音重複。
   兩邊都開時 iPad 的網頁層多一行藍色說明（兩邊不同步，要同步請用螢幕鏡像）和「關閉投影端」按鈕；跨網域 iframe 沒辦法同步操作。
   投影端顯示時 iPad 下方出現「投影端正在顯示…［在 iPad 上看］［關閉，回到白板］」（Safari 網址是［在 iPad 用 Safari 開］），
   按「關閉」投影端就回到原本的頁面。

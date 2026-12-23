@@ -8,7 +8,7 @@ import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
-import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
+import { confirmDialog, menuDialog, openDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
@@ -1524,22 +1524,49 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     casting: () => !!caster,
     openLink: async (l) => {
       if (!caster) { web.open(l); return; }
-      // 一般網址：預設投影端和 iPad 都打開（iPad 可以直接操作，兩邊不同步）
-      // YouTube：投影端播放、iPad 遙控（兩邊都開會有兩份聲音）
-      const both = !l.s && !isVideo(l.u);
-      const v = await menuDialog({ title: l.l, items: [
-        both && { v: 'both', label: '投影端和 iPad 都打開（各自操作）' },
-        { v: 'pj', label: both ? '只在投影端顯示' : '在投影端顯示' },
-        l.s ? { v: 'sf', label: '在 iPad 上用 Safari 開啟' } : { v: 'ipad', label: '只在 iPad 上開啟（學生要看請用螢幕鏡像）' },
-      ].filter(Boolean) });
-      if (v === 'pj' || v === 'both') showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
-      if (v === 'both') web.open(l, { pj: true });
-      if (v === 'ipad') web.open(l);
-      if (v === 'sf') window.open(l.u, '_blank', 'noopener');
+      const kind = l.s ? 'sf' : isVideo(l.u) ? 'yt' : 'app';
+      const v = await linkOpenDialog(l, kind);
+      if (!v) return;
+      if (v.pj) showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
+      if (v.ipad) {
+        if (l.s) window.open(l.u, '_blank', 'noopener');
+        else web.open(l, { pj: v.pj });
+      }
     },
   });
   // 網頁打不開（空白）時按「以後都用 Safari 開」：記到這個網址上
   const web = createWebLayer(root, { onPjClose: () => showLink(null), preferSafari: (l) => { if (l.id) { notes.setMode(l.id, true); toast('這個網址以後都會用 Safari 開啟'); } } });
+  // 投影中打開網址：勾「投影端」「iPad」決定在哪裡開。每種網址（一般／YouTube／Safari）記住上次的勾選。
+  const LINK_OPEN_DEF = { app: { pj: 1, ipad: 1 }, yt: { pj: 1, ipad: 0 }, sf: { pj: 1, ipad: 0 } };
+  function linkOpenDialog(l, kind) {
+    let saved = {}; try { saved = JSON.parse(localStorage.getItem('ts-linkopen') || '{}'); } catch {}
+    const st = { ...LINK_OPEN_DEF[kind], ...saved[kind] };
+    const sub = {
+      pj: kind === 'yt' ? '教室螢幕播放，iPad 可以遙控' : kind === 'sf' ? '教室電腦開新視窗' : '教室螢幕顯示',
+      ipad: kind === 'sf' ? '用 Safari 開啟' : '可以直接操作（和投影端不同步）',
+    };
+    const row = (k, t) => `<label class="lo-row"><input type="checkbox" data-k="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><small>${sub[k]}</small></span></label>`;
+    const esc1 = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    return openDialog(`<h2>${esc1(l.l)}</h2><div class="lo">${row('pj', '投影端')}${row('ipad', 'iPad')}</div>
+      <p class="lo-warn" hidden>兩邊都會播放，聲音會重複。</p>
+      <div class="dlg-act"><button class="btn" data-x>取消</button><button class="btn btn-main" data-go>開啟</button></div>`,
+    (w, close) => {
+      const go = w.querySelector('[data-go]');
+      const sync = () => {
+        for (const c of w.querySelectorAll('[data-k]')) st[c.dataset.k] = c.checked ? 1 : 0;
+        go.disabled = !st.pj && !st.ipad;
+        w.querySelector('.lo-warn').hidden = !(kind === 'yt' && st.pj && st.ipad);
+      };
+      w.addEventListener('change', sync); sync();
+      w.querySelector('[data-x]').onclick = () => close(null);
+      go.onclick = () => {
+        saved[kind] = { pj: st.pj, ipad: st.ipad };
+        try { localStorage.setItem('ts-linkopen', JSON.stringify(saved)); } catch {}
+        close({ pj: !!st.pj, ipad: !!st.ipad });
+      };
+      go.focus();
+    });
+  }
   /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
   let liveLink = null;
   function showLink(l) {

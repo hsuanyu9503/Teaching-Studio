@@ -437,3 +437,14 @@ body.pj-on #toast{display:none}
 .pj-wincard b{display:block;font-size:20px;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pj-wincard p{margin:0 0 18px;color:#c9d3d6;line-height:1.6}
 .pj-wincard .btn{margin:0 auto}
+/* 投影中打開網址：勾選投影端／iPad */
+.lo{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.lo-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.lo-row:has(input:checked){box-shadow:0 0 0 2px var(--ink)}
+.lo-row input{width:24px;height:24px;flex:none;accent-color:var(--ink);margin:0}
+.lo-row span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lo-row b{font-size:16px}
+.lo-row small{font-size:13px;color:var(--mute)}
+.lo-warn{margin-top:8px!important;color:var(--danger)!important;font-size:13px!important}
+.lo-warn[hidden]{display:none}
+.dlg .btn:disabled{opacity:.4}
