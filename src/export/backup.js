@@ -1,9 +1,10 @@
 // 完整備份與還原。備份檔是標準 zip：
-//   backup.json          所有教材、班級、上課紀錄、筆跡、檔案資訊
+//   backup.json          所有教材、班級、上課紀錄、筆跡、檔案資訊、資料夾清單
 //   files/<id>.pdf       PDF 原檔
 // 還原時「合併」：備份裡的項目加入這台裝置；同一個 id 已存在時，以備份的版本取代。
 import * as db from '../lib/db.js';
 import { makeZip, readZip } from './zip.js';
+import { getFolders, setFolders } from '../lib/folders.js';
 
 export const FORMAT = 'teaching-studio-backup';
 export const FORMAT_VERSION = 1;
@@ -13,16 +14,33 @@ export function lastBackupAt() {
   try { return +localStorage.getItem(LAST_KEY) || 0; } catch { return 0; }
 }
 
-/** @returns {Promise<{blob:Blob, filename:string, counts:any}>} */
-export async function exportBackup(progress) {
-  const [materials, files, ink, classes, lessons] = await Promise.all(
+/**
+ * 完整備份；給 ids 時只備份這幾份教材（含各班上課紀錄與用到的班級），
+ * 還原方式完全相同，可以拿來把教材分享給別人或搬到另一台裝置。
+ * @param {(s:string)=>void} [progress]
+ * @param {string[]} [ids]
+ * @returns {Promise<{blob:Blob, filename:string, counts:any}>}
+ */
+export async function exportBackup(progress, ids) {
+  let [materials, files, ink, classes, lessons] = await Promise.all(
     ['materials', 'files', 'ink', 'classes', 'lessons'].map((s) => db.getAll(s)),
   );
+  if (ids) {
+    const want = new Set(ids);
+    materials = materials.filter((m) => want.has(m.id));
+    const fids = new Set(materials.flatMap((m) => m.fileIds || []));
+    files = files.filter((f) => fids.has(f.id));
+    ink = ink.filter((r) => want.has(r.materialId));
+    lessons = lessons.filter((l) => want.has(l.materialId));
+    const cids = new Set(lessons.map((l) => l.classId));
+    classes = classes.filter((c) => cids.has(c.id));
+  }
   const data = {
     format: FORMAT, version: FORMAT_VERSION, schema: 2, exportedAt: Date.now(),
     materials: materials.map(({ cover, ...m }) => m), // 封面可重新產生，不放進備份
     classes, lessons, ink,
     files: files.map(({ blob, ...f }) => f),
+    ...(ids ? {} : { folders: getFolders() }), // 資料夾清單（含空資料夾）；只備份部分教材時不放
   };
   const entries = [{ name: 'backup.json', data: JSON.stringify(data) }];
   for (const f of files) entries.push({ name: `files/${f.id}.pdf`, data: f.blob });
@@ -31,8 +49,10 @@ export async function exportBackup(progress) {
   const d = new Date();
   const p2 = (n) => String(n).padStart(2, '0');
   const counts = { materials: materials.length, classes: classes.length, files: files.length };
-  return { blob, filename: `Teaching Studio 備份 ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.zip`, counts };
+  const what = !ids ? '備份' : materials.length === 1 ? safeName(materials[0].title) : `${materials.length} 份教材`;
+  return { blob, filename: `Teaching Studio ${what} ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.zip`, counts };
 }
+const safeName = (t) => String(t || '教材').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || '教材';
 export function markBackedUp() { try { localStorage.setItem(LAST_KEY, String(Date.now())); } catch { /* ignore */ } }
 
 /** 讀取備份檔，回傳摘要與實際還原的函式（讓呼叫端先確認） */
@@ -70,6 +90,7 @@ export async function readBackup(file) {
       ];
       // 分批寫入，避免單一 transaction 太大
       for (let i = 0; i < ops.length; i += 500) await db.batch(ops.slice(i, i + 500));
+      if (Array.isArray(data.folders)) setFolders([...getFolders(), ...data.folders]); // 加進來，不刪掉這台裝置原有的
       db.persist();
     },
   };

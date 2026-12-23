@@ -23,8 +23,8 @@ export default defineConfig({
         orientation: 'any',
         start_url: './',
         scope: './',
-        background_color: '#dcdad5',
-        theme_color: '#dcdad5',
+        background_color: '#f2ece2',
+        theme_color: '#f2ece2',
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },

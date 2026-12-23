@@ -9,6 +9,7 @@ import { uid, nextZ } from '../lib/ids.js';
 import { paintRuling } from '../editor/pagepaint.js';
 import { fmt } from '../tools/tools.js';
 import { embedUrl } from '../editor/notes.js';
+import { laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -17,19 +18,20 @@ export async function openProjector(root) {
   root.className = 'projector';
   try { localStorage.setItem('ts-device', 'projector'); } catch { /* ignore */ } // 安裝成應用程式後，從桌面圖示打開直接進投影畫面
   root.innerHTML = `
-    <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas>
+    <canvas id="pj-base"></canvas><canvas id="pj-ink"></canvas><canvas id="pj-laser"></canvas>
     <div id="pj-msg" hidden></div>
     <div id="pj-note" hidden></div>
     <div id="pj-timer" hidden></div>
     <div id="pj-show" hidden></div>
+    <div id="pj-win" hidden><div class="pj-wincard"><b></b><p></p><button class="btn btn-main">開啟網頁</button></div></div>
     <div id="pj-web" hidden><div class="pj-webbar"><span></span><a target="_blank" rel="noopener">網頁沒出現？點這裡在新分頁開啟</a></div><iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
     <div id="pj-stu" hidden role="toolbar" aria-label="學生書寫工具"></div>
     <div id="pj-corner"><span id="pj-dot" title=""></span><button id="pj-full" aria-label="全螢幕">全螢幕</button></div>`;
   document.title = 'Teaching Studio 投影';
   document.body.classList.add('pj-on'); // 投影時不顯示 App 的提示訊息（學生看得到）
   const $ = (id) => root.querySelector('#' + id);
-  const baseC = $('pj-base'), inkC = $('pj-ink');
-  const bctx = baseC.getContext('2d'), ictx = inkC.getContext('2d');
+  const baseC = $('pj-base'), inkC = $('pj-ink'), laserC = $('pj-laser');
+  const bctx = baseC.getContext('2d'), ictx = inkC.getContext('2d'), lctx = laserC.getContext('2d');
   let W = 0, H = 0, dpr = 1, closed = false;
   let tree = null, conn = null, state = 'idle';
   let bmp = null, job = null, renderT = 0; // PDF 點陣圖 {pageId, rect, canvas}
@@ -39,13 +41,16 @@ export async function openProjector(root) {
   let retryT = 0;
 
   // ---------- 訊息與狀態 ----------
-  function msg(html, btn) {
+  function msg(html, btn, btn2) {
     const el = $('pj-msg');
     if (!html) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
-    el.innerHTML = `<div>${html}</div>${btn ? `<button class="btn ${btn.minor ? 'pj-minor' : 'btn-main'}" id="pj-btn">${esc(btn.label)}</button>` : ''}`;
+    const b = (x, id) => `<button class="btn ${x.minor ? 'pj-minor' : 'btn-main'}" id="${id}">${esc(x.label)}</button>`;
+    el.innerHTML = `<div>${html}</div>${btn ? (btn2 ? `<div class="pj-btns">${b(btn, 'pj-btn')}${b(btn2, 'pj-btn2')}</div>` : b(btn, 'pj-btn')) : ''}`;
     if (btn) $('pj-btn').onclick = btn.onClick;
+    if (btn2) $('pj-btn2').onclick = btn2.onClick;
   }
+  const LOGOUT = { label: '登出', onClick: () => logout(), minor: true };
   // 不擋住畫面的小提示（PDF 還在下載等）：筆跡照樣看得到
   function note(html, btn) {
     const el = $('pj-note');
@@ -68,9 +73,9 @@ export async function openProjector(root) {
     }
     const u = fb.user();
     note(null);
-    if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount });
+    if (state === 'denied') return msg(`<h1>Firebase 拒絕讀取</h1><p>請確認 Firebase 資料庫的「規則」已經貼上並按了「發布」<br>（docs/FIREBASE_SETUP.md 第 5 步）。改好後這裡會自動重試。</p><small>${esc(u?.email || '')}</small>`, { label: '換一個 Google 帳號登入', onClick: switchAccount }, LOGOUT);
     if (!tree?.on || !tree.page) {
-      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。開始投影後，按右上角的「全螢幕」。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${standalone() ? '' : '<p class="pj-tip">建議：把這個網頁安裝成應用程式（Chrome 網址列右側的「安裝」圖示）。<br>安裝後影片會自動有聲音播放，之後從桌面圖示打開就是投影畫面。</p>'}${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true });
+      return msg(`<h1>等待老師開始投影</h1><p>在 iPad 的書寫畫面按「投影」按鈕。開始投影後，按右上角的「全螢幕」。</p><p class="pj-acct">這台電腦登入的帳號：<b>${esc(u?.email || '（未知）')}</b><br><small>iPad 要用同一個帳號（iPad 投影選單裡看得到）</small></p>${standalone() ? '' : '<p class="pj-tip">建議：把這個網頁安裝成應用程式（Chrome 網址列右側的「安裝」圖示）。<br>安裝後影片會自動有聲音播放，之後從桌面圖示打開就是投影畫面。</p>'}${state === 'offline' ? '<p class="pj-warn">連線中斷，重新連線中…</p>' : ''}`, { label: '換一個 Google 帳號登入', onClick: switchAccount, minor: true }, LOGOUT);
     }
     if (missing && tree.page.type === 'pdf' && missing.fileId === tree.page.fileId) {
       msg(null);
@@ -97,12 +102,19 @@ export async function openProjector(root) {
       .then(() => { conn?.close(); conn = null; tree = null; fb.signOut(); inkDirty = baseDirty = true; return fb.signInWithGoogle(); })
       .then(() => { state = 'idle'; listen(); }, (e) => { if (!/取消|關閉/.test(e?.message || '')) msg(`<p>${esc(e?.message || String(e))}</p>`, { label: '再試一次', onClick: login }); else showMessage(); });
   }
+  /** 登出這台電腦（共用的教室電腦用完可以登出）：停止接收投影、清掉 Google 與 Firebase 的登入 */
+  function logout() {
+    conn?.close(); conn = null; tree = null; winClose();
+    auth.signOut(); fb.signOut();
+    state = 'login'; inkDirty = baseDirty = true;
+    showMessage();
+  }
   function relogin() {
     auth.signIn().then(() => { missing = null; baseDirty = true; showMessage(); }, (e) => { missing = { ...missing, status: 'auth', msg: e?.message }; showMessage(); });
   }
   function listen() {
     conn?.close();
-    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
+    conn = fb.listen((t) => { tree = t; inkDirty = true; baseDirty = true; laserSync(); showMessage(); showTool(); showLink(); fullState(); stuSync(); }, dot);
     showMessage();
   }
 
@@ -114,7 +126,7 @@ export async function openProjector(root) {
     const l = (tree?.on && tree.link) || null;
     const we = $('pj-web'), fr = we.querySelector('iframe');
     if (!l || !/^https?:/i.test(l.u || '')) {
-      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); } // 換成空白才會停止影片聲音
+      if (linkId) { linkId = null; we.hidden = true; fr.src = 'about:blank'; ytReset(); winClose(); } // 換成空白才會停止影片聲音
       return;
     }
     if (l.id === linkId) {
@@ -127,6 +139,8 @@ export async function openProjector(root) {
       return;
     }
     linkId = l.id; cmdN = l.cmd?.n ?? null;
+    winClose();
+    if (l.w) { we.hidden = true; fr.src = 'about:blank'; ytReset(); winOpen(l); return; } // 不允許內嵌的網站：開新視窗
     qN = Math.max(0, ...Object.keys(l.q || {}).map(Number)); // 開啟前就有的指令不重做
     we.querySelector('span').textContent = l.l || l.u;
     we.querySelector('a').href = l.u;
@@ -135,6 +149,35 @@ export async function openProjector(root) {
     we.hidden = false;
     if (/youtube-nocookie\.com\/embed\//.test(fr.src)) ytWatch(fr);
   }
+  // ---------- 不允許內嵌的網站：在新視窗開（iPad 按「關閉」時一起關掉） ----------
+  // 瀏覽器預設會擋「不是點擊產生的」新視窗：第一次要在網址列允許這個網站的彈出式視窗。
+  // 被擋住時畫面中間顯示說明和「開啟網頁」按鈕（在這台電腦點一下也能開）。
+  let win = null, winLink = null;
+  function winOpen(l) {
+    winLink = l;
+    const box = $('pj-win');
+    let w = null;
+    try {
+      // 不切斷 opener（w.opener = null 之後就沒辦法從這裡關掉視窗）；網址是老師自己加的
+      w = window.open(l.u, 'ts-link');
+    } catch { w = null; }
+    win = w;
+    box.querySelector('b').textContent = l.l || l.u;
+    box.querySelector('p').innerHTML = w
+      ? '已在新視窗開啟。老師在 iPad 按「關閉，回到白板」時，這個視窗會自動關閉。'
+      : '瀏覽器擋住了新視窗。請按網址列右側的圖示，選「一律允許彈出式視窗」，下次就會自動開啟。<br>現在可以先按下面的按鈕開啟。';
+    box.hidden = false;
+  }
+  function winClose() {
+    if (win) { try { win.close(); } catch { /* ignore */ } }
+    win = null; winLink = null; $('pj-win').hidden = true;
+  }
+  $('pj-win').querySelector('button').onclick = () => {
+    if (!winLink) return;
+    const w = window.open(winLink.u, 'ts-link');
+    if (w) { win = w; $('pj-win').querySelector('p').textContent = '已在新視窗開啟。老師在 iPad 按「關閉，回到白板」時，這個視窗會自動關閉。'; }
+  };
+
   // YouTube 自動播放：Chrome 要這個頁面被點過一次，才允許「有聲音」的自動播放。
   // 開影片後幾秒還沒開始播：改成靜音播放（一定可以），不顯示提示；要聲音就在影片上點喇叭。
   let ytState = -1, ytT = 0, ytPing = 0;
@@ -251,7 +294,7 @@ export async function openProjector(root) {
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     W = innerWidth; H = innerHeight;
-    for (const c of [baseC, inkC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
+    for (const c of [baseC, inkC, laserC]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
     baseDirty = inkDirty = true;
     if (tree) placeStu();
   }
@@ -342,6 +385,62 @@ export async function openProjector(root) {
     drawArea(c, pg);
     c.restore();
   }
+  // ---------- 雷射筆 ----------
+  // iPad 每 25ms 左右送一批最近 0.4 秒的點（t 是 iPad 的時間），網路上又會慢一點、快一點地到。
+  // 收到一批就畫出來會一跳一跳的，所以這裡稍微延後播放：每個點照 iPad 上畫的節奏排到
+  // 「t + 時鐘差 + 緩衝」播放。緩衝盡量短（大多數批次來得及就好，上限 0.3 秒），
+  // 點還沒到時筆尖照目前的速度往前推一點（最多 80ms），不會停住。
+  // 畫在自己的畫布上，每一幀只重畫雷射筆，不重畫整頁筆跡（舊電腦也不會掉幀）。
+  let laser = null, laserId = null, laserLast = -Infinity, laserN = -Infinity, laserShown = false;
+  let lzOff = null, lzLate = [], lzLastAt = 0, lzDelay = 80;
+  function laserSync() {
+    const l = (tree?.on && tree.laser) || null, now = performance.now();
+    if (!l) { if (laser?.down) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); } laserId = null; return; }
+    if (l.id !== laserId) { laserId = l.id; laserLast = -Infinity; laserN = -Infinity; laser = laserTrail(l.c, l.m === 'dot' ? 'dot' : 'trail'); laser.ex = 80; lzLastAt = 0; }
+    const n = l.n || 0;
+    if (n <= laserN) return; // 已經處理過，或是比較晚到的舊資料
+    laserN = n;
+    // 時鐘差（這台電腦 − iPad）：取最小值，等於「最快到達」那一批的延遲。跨筆畫保留（每一筆重新估計，
+    // 前幾批還在變動時會一頓一頓的）；差了 5 秒以上代表 iPad 重新整理過，重新估計
+    const off = now - n;
+    lzOff = lzOff == null || off - lzOff > 5000 ? off : Math.min(lzOff, off);
+    lzLastAt = now;
+    // 緩衝：這一批比「最快的那一批」晚到多少。取最近 24 批的第 90 百分位 + 一次送出的間隔，
+    // 大多數的點都來得及照節奏播放；偶爾特別慢的那一批不拉長整體延遲（筆尖往前推一點補過去）
+    lzLate.push(off - lzOff); if (lzLate.length > 24) lzLate.shift();
+    const sorted = [...lzLate].sort((a, b) => a - b);
+    const target = Math.min(300, Math.max(30, sorted[Math.floor((sorted.length - 1) * .9)] + 30));
+    lzDelay = target > lzDelay ? lzDelay + Math.min(20, target - lzDelay) : lzDelay - Math.min(8, lzDelay - target);
+    const p = l.p || [];
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      const t = p[i + 2];
+      if (t <= laserLast) continue;
+      laserLast = t;
+      // 播放時間不早於前一個點（太晚到的點，時間已經過了，就立刻畫出來）
+      const prev = laser.pts.at(-1)?.[2] ?? -Infinity;
+      laser.pts.push([p[i], p[i + 1], Math.max(prev, t + lzOff + lzDelay)]);
+    }
+    laser.known = n + lzOff + lzDelay; // 這個時間之前 iPad 的狀況都知道了（之後還沒收到）
+    if (laser.down && !l.d) { laser.down = false; laser.upAt = Math.max(now, laser.pts.at(-1)?.[2] ?? now); }
+  }
+  function drawLaser() {
+    if (!laser && !laserShown) return;
+    const c = lctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, laserC.width, laserC.height);
+    laserShown = false;
+    const pg = tree?.on && tree.page;
+    if (!laser || !pg) return;
+    const now = performance.now();
+    // 筆還壓著但很久沒收到新的點（例如 iPad 斷線）：當作放開，免得光點一直停在畫面上
+    if (laser.down && now - lzLastAt > 3000) { laser.down = false; laser.upAt = now; }
+    if (!laserAlive(laser, now)) { laser = null; return; }
+    const v = fitOf(pg);
+    setT(c, v);
+    c.save(); c.beginPath(); c.rect(0, 0, pg.w, pg.h); c.clip();
+    // 大螢幕上的雷射粗一點，教室後面也看得到
+    paintLaser(c, laser, now, v.k / Math.max(1, Math.min(2, Math.min(W, H) / 700)));
+    c.restore();
+    laserShown = true;
+  }
   // 遮罩：蓋著時畫成和紙面一樣（學生只看到空白，看不出底下有東西），掀開時答案淡入
   const maskA = new Map(); // id -> 遮罩目前的不透明度（1 = 完全蓋住）
   let maskT = 0;
@@ -396,6 +495,7 @@ export async function openProjector(root) {
     if (closed) return;
     // 畫圖出錯也不能讓迴圈停掉，否則投影端就不再更新
     try { if (baseDirty) { baseDirty = false; drawBase(); } } catch (e) { console.error(e); }
+    try { drawLaser(); } catch (e) { console.error(e); }
     try { if (inkDirty) { inkDirty = false; drawInk(); } } catch (e) { console.error(e); }
     requestAnimationFrame(frame);
   }
@@ -533,7 +633,7 @@ export async function openProjector(root) {
     conn?.close(); pjW?.stop();
     clearTimeout(renderT); clearTimeout(retryT); clearTimeout(idleT); clearInterval(timerT); clearTimeout(spinT);
     cancelRender(job); if (bmp) freeCanvas(bmp.canvas);
-    freeCanvas(baseC); freeCanvas(inkC);
+    freeCanvas(baseC); freeCanvas(inkC); freeCanvas(laserC);
     removeEventListener('resize', resize); removeEventListener('ts-font', onFont);
     delete document.body.dataset.pjLive;
     removeEventListener('message', onYtMsg); ytReset();

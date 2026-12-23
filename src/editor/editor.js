@@ -2,12 +2,13 @@
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
 import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly, TEXT_SIZES, TEXT_BG, TEXT_LH, textPad, textHeight } from '../ink/stroke.js';
+import { LASER_COLORS, laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
-import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
+import { confirmDialog, menuDialog, openDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
@@ -15,6 +16,7 @@ import * as fb from '../live/fb.js';
 import * as cast from '../live/cast.js';
 import * as tools from '../tools/tools.js';
 import { createNotes } from './notes.js';
+import { createWebLayer } from './weblayer.js';
 import { getTheme, setTheme, THEME_OPTS } from '../ui/theme.js';
 
 const PREF_KEY = 'ts-prefs-v1';
@@ -39,6 +41,7 @@ const TEMPLATE = `
   <button id="t-lasso" data-tool="lasso" aria-label="套索選取 (L)" title="套索選取">${ICONS.lasso}</button>
   <button id="t-text" data-tool="text" aria-label="文字方塊 (T)" title="文字方塊">${ICONS.text}</button>
   <button id="t-mask" data-tool="mask" aria-label="遮罩 (M)" title="遮罩">${ICONS.mask}</button>
+  <button id="t-laser" data-tool="laser" aria-label="雷射筆 (R)" title="雷射筆：指給學生看，過一下就消失">${ICONS.laser}</button>
   <span class="sep"></span>
   <div id="vary"></div>
   <span class="sep"></span>
@@ -70,7 +73,7 @@ const TEMPLATE = `
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
 <div id="area-bar" hidden></div>
-<div id="link-live" hidden><div class="ll-row"><span></span><button id="link-close">關閉，回到白板</button></div><div class="ll-yt" hidden>
+<div id="link-live" hidden><div class="ll-row"><span></span><button id="link-ipad" hidden>在 iPad 上看</button><button id="link-close">關閉，回到白板</button></div><div class="ll-yt" hidden>
   <button data-y="back" aria-label="倒退 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button><button data-y="play" class="ll-play" aria-label="播放／暫停"></button><button data-y="fwd" aria-label="快轉 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button>
   <span class="ll-time">0:00</span><input class="ll-seek" type="range" min="0" max="0" step="1" value="0" aria-label="影片進度" disabled><span class="ll-dur">--:--</span>
   <button data-y="mute" class="ll-mute" aria-label="靜音"></button><input class="ll-vol" type="range" min="0" max="100" step="1" value="100" aria-label="音量">
@@ -163,7 +166,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let anim = null;
   let tool = 'pen';
   let act = 'ink'; // 目前寫在哪個圖層：ink（一般）或 priv（老師專用）
-  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 }, text: { c: 0, s: 1, b: '' } };
+  const cur = { pen: { c: 0, s: 1 }, hl: { c: 0, s: 1 }, eraser: { s: 1, mode: 'whole' }, mask: { c: 0 }, text: { c: 0, s: 1, b: '' }, laser: { c: 0, m: 'trail' } };
+  try { const l = JSON.parse(localStorage.getItem('ts-laser') || 'null'); if (l && LASER_COLORS[l.c] && (l.m === 'trail' || l.m === 'dot')) cur.laser = l; } catch { /* ignore */ }
+  const saveLaser = () => { try { localStorage.setItem('ts-laser', JSON.stringify(cur.laser)); } catch { /* ignore */ } };
   let sel = null; // {ids:Set, box}
   let hidden = new Set();
   let sceneDirty = true, liveDirty = true;
@@ -517,6 +522,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   let lasso = null; // {pid, poly}
   let moving = null; // {pid, from:[x,y], dx, dy}
   let hover = null; // [x,y] eraser preview
+  let laser = null; // 雷射筆軌跡（放開後還在淡出時也保留），{pid, pts, down, c, m, upAt}
   function drawLive() {
     const c = lctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, live.width, live.height); setT(c);
     if (drawing) {
@@ -544,11 +550,13 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     drawArea(c);
     const e = erasing ? erasing.last : hover;
     if (e && tool === 'eraser') { c.beginPath(); c.arc(e[0], e[1], SIZES.eraser[cur.eraser.s], 0, 7); c.lineWidth = 1.5 / view.k; c.strokeStyle = 'rgba(6,34,46,.55)'; c.stroke(); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
+    if (laser) { const now = performance.now(); if (laserAlive(laser, now)) paintLaser(c, laser, now, view.k); else laser = null; }
   }
   function frame(now) {
     if (closed) return;
     if (anim) stepAnim(now);
     if (sceneDirty) { sceneDirty = false; drawScene(); caster?.markDirty(); }
+    if (laser) liveDirty = true; // 雷射筆淡出要一直重畫
     if (liveDirty) { liveDirty = false; drawLive(); }
     if (caster && !swipeDx && !anim) castTick();
     requestAnimationFrame(frame);
@@ -800,7 +808,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
 
   // ---------- 換頁 ----------
   function cancelInput() {
-    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null; txtAct = null;
+    drawing = null; erasing = null; lasso = null; moving = null; hover = null; maskAct = null; txtAct = null; laser = null;
   }
   function setPage(i) {
     i = Math.max(0, Math.min(pages.length - 1, i));
@@ -878,6 +886,10 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
         const k = size ? k0 : hitText(w);
         txtAct = { pid: e.pointerId, mode: size ? 'size' : k ? 'move' : 'new', id: k?.id || null, from: w, to: w, sx: e.clientX, sy: e.clientY, moved: false };
         placeSel();
+      } else if (tool === 'laser') {
+        clearSel();
+        laser = laserTrail(LASER_COLORS[cur.laser.c], cur.laser.m); laser.pid = e.pointerId;
+        laser.pts.push([...w, performance.now()]);
       } else if (tool === 'lasso') {
         if (sel) { const b = sel.box; if (w[0] >= b[0] && w[0] <= b[2] && w[1] >= b[1] && w[1] <= b[3]) { moving = { pid: e.pointerId, from: w, dx: 0, dy: 0 }; hidden = new Set(sel.ids); sceneDirty = true; placeSel(); liveDirty = true; return; } clearSel(); }
         lasso = { pid: e.pointerId, poly: [w] };
@@ -919,6 +931,12 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true; return;
     }
     if (lasso && e.pointerId === lasso.pid) { lasso.poly.push(toWorld(...rel(e))); liveDirty = true; return; }
+    if (laser?.down && e.pointerId === laser.pid) {
+      const w = toWorld(...rel(e)), l = laser.pts[laser.pts.length - 1];
+      if (!l || Math.hypot(w[0] - l[0], w[1] - l[1]) * view.k > 1.5) laser.pts.push([+w[0].toFixed(1), +w[1].toFixed(1), performance.now()]);
+      if (laser.pts.length > 400) laser.pts.splice(0, 100);
+      return;
+    }
     if (txtAct && e.pointerId === txtAct.pid) {
       txtAct.to = toWorld(...rel(e));
       if (Math.hypot(e.clientX - txtAct.sx, e.clientY - txtAct.sy) > 8) txtAct.moved = true;
@@ -980,6 +998,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       liveDirty = true;
     } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
     else if (lasso && e.pointerId === lasso.pid) { finishLasso(); }
+    else if (laser?.down && e.pointerId === laser.pid) { laser.down = false; laser.upAt = performance.now(); }
     else if (txtAct && e.pointerId === txtAct.pid) { finishText(e.type === 'pointerup' ? toWorld(...rel(e)) : null); }
     else if (maskAct && e.pointerId === maskAct.pid) { finishMask(e.type === 'pointerup' ? toWorld(...rel(e)) : null, e); }
     else if (moving && e.pointerId === moving.pid) {
@@ -1040,13 +1059,14 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   }, { passive: false });
   on(window, 'keydown', (e) => {
     if (e.target.closest?.('input,textarea,.dlg-wrap')) return;
+    if ($('web-layer')?.hidden === false) return; // 正在 iPad 上看網頁
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { $('s-del').click(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); flip(1); return; }
     if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); flip(-1); return; }
-    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask', t: 'text' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
+    const k = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', m: 'mask', t: 'text', r: 'laser' }[e.key.toLowerCase()]; if (k && !mod) setTool(k);
     if ((e.key === 'Delete' || e.key === 'Backspace') && (maskSel || txtSel)) { $('s-del').click(); return; }
     if (e.key === 'Escape') { clearSel(); closePanel(); closeRing(); }
   });
@@ -1097,7 +1117,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
   const place = (el, deg, r) => { el.style.transform = `translate(${Math.cos(rad(deg)) * r}px, ${Math.sin(rad(deg)) * r}px)`; };
   /** 顏色：筆類工具，或套索已選取時可換選取筆畫的顏色；粗細：筆類與橡皮擦 */
   const colorTool = () => (tool === 'pen' || tool === 'hl') ? tool : (tool === 'lasso' && sel ? 'pen' : null);
-  const sizeTool = () => (tool === 'lasso' || tool === 'mask' || tool === 'text' ? null : tool);
+  const sizeTool = () => (tool === 'lasso' || tool === 'mask' || tool === 'text' || tool === 'laser' ? null : tool);
   function openRing(x, y, pid) {
     const reach = SUB_R + 30;
     // 右手：弧在筆尖左側；太靠邊時翻到另一側
@@ -1222,6 +1242,9 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       h += PALETTE.pen.map((col, i) => `<button class="sw${col === p.c ? ' on' : ''}" data-tc="${i}" aria-label="文字顏色 ${i + 1}"><i style="background:${col}"></i></button>`).join('');
       h += '<span class="sep tsz-sep"></span>' + TEXT_SIZES.map((f, i) => `<button class="tsz${f === p.f ? ' on' : ''}" data-ts="${i}" aria-label="字級 ${i + 1}"><b style="font-size:${[13, 17, 23][i]}px">A</b></button>`).join('');
       h += `<span class="sep"></span><button class="tstyle" data-tstyle aria-label="字級、背景與外框" title="字級、背景與外框">${styleChip(p.b)}</button>`;
+    } else if (tool === 'laser') {
+      h += LASER_COLORS.map((col, i) => `<button class="sw${i === cur.laser.c ? ' on' : ''}" data-lc="${i}" aria-label="雷射顏色 ${['紅', '綠', '藍'][i]}"><i style="background:${col}"></i></button>`).join('');
+      h += `<span class="sep"></span><div class="seg"><button data-lm="trail" class="${cur.laser.m === 'trail' ? 'on' : ''}" title="留下一段會淡掉的光">軌跡</button><button data-lm="dot" class="${cur.laser.m === 'dot' ? 'on' : ''}" title="只有筆尖一個光點">光點</button></div>`;
     } else if (tool !== 'lasso') {
       const c = cur[tool]; if (h) h += '<span class="sep"></span>';
       h += [0, 1, 2].map((i) => `<button class="sz${i === c.s ? ' on' : ''}" data-s="${i}" aria-label="粗細 ${i + 1}"><i style="width:${[6, 10, 15][i]}px;height:${[6, 10, 15][i]}px"></i></button>`).join('');
@@ -1260,6 +1283,8 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.c != null) { if (tool === 'lasso') { if (sel) recolor(PALETTE.pen[+b.dataset.c]); } else cur[tool].c = +b.dataset.c; }
     if (b.dataset.s != null) cur[tool].s = +b.dataset.s;
+    if (b.dataset.lc != null) { cur.laser.c = +b.dataset.lc; saveLaser(); }
+    if (b.dataset.lm) { cur.laser.m = b.dataset.lm; saveLaser(); }
     if (b.dataset.m) cur.eraser.mode = b.dataset.m;
     if (b.dataset.mc != null) { cur.mask.c = +b.dataset.mc; const k = selMask(); if (k) { const n = replaceMask(k, { c: MASK_COLORS[cur.mask.c] }); maskSel = n.id; } }
     if (b.dataset.ma) setOpen(masksOf().map((k) => k.id), b.dataset.ma === 'open');
@@ -1309,7 +1334,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       page, mid: m.id, lid: lesson?.id || null, strokes: inkMap.get(page.id) || [], base: baseInk?.get(page.id),
       masks: masksOf(), isOpen,
       drawing: act === 'priv' ? null : drawing, // 老師專用的筆畫不送
-
+      laser,
       view: whole || x1 <= x0 || y1 <= y0 ? null : [x0, y0, x1, y1],
     });
     const err = caster.error;
@@ -1497,11 +1522,51 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     recs: (pid) => arrOf('note', pid),
     save: (pid) => { dirty.add(dk(NOTE, pid)); materialDirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 400); },
     casting: () => !!caster,
-    project: (l) => {
-      if (!caster) { toast('還沒開始投影'); return; }
-      showLink({ id: uid(), u: l.u, l: l.l });
+    openLink: async (l) => {
+      if (!caster) { web.open(l); return; }
+      const kind = l.s ? 'sf' : isVideo(l.u) ? 'yt' : 'app';
+      const v = await linkOpenDialog(l, kind);
+      if (!v) return;
+      if (v.pj) showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
+      if (v.ipad) {
+        if (l.s) window.open(l.u, '_blank', 'noopener');
+        else web.open(l, { pj: v.pj });
+      }
     },
   });
+  // 網頁打不開（空白）時按「以後都用 Safari 開」：記到這個網址上
+  const web = createWebLayer(root, { onPjClose: () => showLink(null), preferSafari: (l) => { if (l.id) { notes.setMode(l.id, true); toast('這個網址以後都會用 Safari 開啟'); } } });
+  // 投影中打開網址：勾「投影端」「iPad」決定在哪裡開。每種網址（一般／YouTube／Safari）記住上次的勾選。
+  const LINK_OPEN_DEF = { app: { pj: 1, ipad: 1 }, yt: { pj: 1, ipad: 0 }, sf: { pj: 1, ipad: 0 } };
+  function linkOpenDialog(l, kind) {
+    let saved = {}; try { saved = JSON.parse(localStorage.getItem('ts-linkopen') || '{}'); } catch {}
+    const st = { ...LINK_OPEN_DEF[kind], ...saved[kind] };
+    const sub = {
+      pj: kind === 'yt' ? '教室螢幕播放，iPad 可以遙控' : kind === 'sf' ? '教室電腦開新視窗' : '教室螢幕顯示',
+      ipad: kind === 'sf' ? '用 Safari 開啟' : '可以直接操作（和投影端不同步）',
+    };
+    const row = (k, t) => `<label class="lo-row"><input type="checkbox" data-k="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><small>${sub[k]}</small></span></label>`;
+    const esc1 = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    return openDialog(`<h2>${esc1(l.l)}</h2><div class="lo">${row('pj', '投影端')}${row('ipad', 'iPad')}</div>
+      <p class="lo-warn" hidden>兩邊都會播放，聲音會重複。</p>
+      <div class="dlg-act"><button class="btn" data-x>取消</button><button class="btn btn-main" data-go>開啟</button></div>`,
+    (w, close) => {
+      const go = w.querySelector('[data-go]');
+      const sync = () => {
+        for (const c of w.querySelectorAll('[data-k]')) st[c.dataset.k] = c.checked ? 1 : 0;
+        go.disabled = !st.pj && !st.ipad;
+        w.querySelector('.lo-warn').hidden = !(kind === 'yt' && st.pj && st.ipad);
+      };
+      w.addEventListener('change', sync); sync();
+      w.querySelector('[data-x]').onclick = () => close(null);
+      go.onclick = () => {
+        saved[kind] = { pj: st.pj, ipad: st.ipad };
+        try { localStorage.setItem('ts-linkopen', JSON.stringify(saved)); } catch {}
+        close({ pj: !!st.pj, ipad: !!st.ipad });
+      };
+      go.focus();
+    });
+  }
   /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
   let liveLink = null;
   function showLink(l) {
@@ -1517,11 +1582,21 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ytSt = video ? { t: 0, d: 0, p: 1, m: 0, v: 100, at: performance.now(), known: false } : null;
     ytQN = 0; seeking = false;
     ytRender();
-    if (l) { bar.querySelector('.ll-row span').textContent = `投影端正在顯示：${l.l}`; toast('已在投影端打開'); }
+    if (!l) web.setPj(false);
+    // 回到白板之後，可以再從這裡打開 iPad 上的網頁
+    const ib = $('link-ipad');
+    ib.hidden = !l || video;
+    ib.textContent = l?.w ? '在 iPad 用 Safari 開' : '在 iPad 上看';
+    if (l) { bar.querySelector('.ll-row span').textContent = `${l.w ? '投影端開了新視窗' : '投影端正在顯示'}：${l.l}`; toast(l.w ? '已在投影端開新視窗' : '已在投影端打開'); }
     if (video) notes.close(); // 備註面板會蓋住影片控制列
   }
   const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);
   $('link-close').onclick = () => showLink(null);
+  $('link-ipad').onclick = () => {
+    const l = liveLink; if (!l) return;
+    if (l.w) window.open(l.u, '_blank', 'noopener');
+    else web.open(l, { pj: true });
+  };
   // ---------- YouTube 遙控：指令寫到 link/q，投影端回報狀態到 link/st ----------
   const ytBar = $('link-live').querySelector('.ll-yt');
   const seekEl = ytBar.querySelector('.ll-seek'), volEl = ytBar.querySelector('.ll-vol');
@@ -1874,7 +1949,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ytListen(false);
     if (stuArea) caster?.area(null);
     stuListen(false);
-    notes.destroy();
+    notes.destroy(); web.destroy();
     clearThumbCache();
     freeCanvas(scene); freeCanvas(live);
     root.innerHTML = '';
