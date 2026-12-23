@@ -18,7 +18,7 @@ export function applyTheme() {
   const root = document.documentElement;
   if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
   // 狀態列／網址列的顏色跟著換
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark() ? '#26272a' : '#dcdad5');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark() ? '#1f1b1a' : '#f2ece2');
 }
 dark.addEventListener?.('change', applyTheme);
 
