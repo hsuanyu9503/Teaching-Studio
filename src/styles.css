@@ -301,6 +301,8 @@ body.pj-on #toast{display:none}
 #link-live{flex-direction:column;align-items:stretch;gap:6px}
 #link-live .ll-row{display:flex;align-items:center;gap:10px;min-width:0}
 #link-live .ll-row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#link-live #link-ipad{height:34px;padding:0 12px;border-radius:9px;background:rgba(255,255,255,.18);color:#fff;font-weight:600;flex:none}
+#link-live #link-ipad[hidden]{display:none}
 #link-live #link-close{height:34px;padding:0 14px;border-radius:9px;background:#fff;color:#1f4fd1;font-weight:700;flex:none}
 #link-live.video{width:min(720px,calc(100vw - 24px));padding:8px 10px 10px 14px}
 #link-live .ll-yt{display:flex;align-items:center;gap:6px}
@@ -425,6 +427,8 @@ body.pj-on #toast{display:none}
 @media (max-width:600px){.wl-btn span{display:none}}
 .nt-mode{min-width:0;height:30px;padding:0 9px;margin:0 2px 0 4px;border-radius:8px;font-size:12px;white-space:nowrap;color:var(--mute);box-shadow:0 0 0 1px var(--line)}
 .nt-mode.sf{color:light-dark(#8a4b00,#ffc27a);background:light-dark(#fff3e0,#3a2d1a);box-shadow:none}
+.wl-pj[hidden],.wl-pjnote[hidden]{display:none}
+.wl-pjnote{margin:0;padding:6px 14px;font-size:13px;text-align:center;color:#fff;background:#1f4fd1}
 .wl-hint a{color:light-dark(#1f4fd1,#8ab4ff);font-weight:600;margin-left:6px}
 /* 投影端：不允許內嵌的網站開在新視窗時，原畫面中間的說明 */
 #pj-win{position:absolute;inset:0;z-index:3;display:grid;place-items:center;background:rgba(0,0,0,.82)}
@@ -433,3 +437,14 @@ body.pj-on #toast{display:none}
 .pj-wincard b{display:block;font-size:20px;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pj-wincard p{margin:0 0 18px;color:#c9d3d6;line-height:1.6}
 .pj-wincard .btn{margin:0 auto}
+/* 投影中打開網址：勾選投影端／iPad */
+.lo{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.lo-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.lo-row:has(input:checked){box-shadow:0 0 0 2px var(--ink)}
+.lo-row input{width:24px;height:24px;flex:none;accent-color:var(--ink);margin:0}
+.lo-row span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lo-row b{font-size:16px}
+.lo-row small{font-size:13px;color:var(--mute)}
+.lo-warn{margin-top:8px!important;color:var(--danger)!important;font-size:13px!important}
+.lo-warn[hidden]{display:none}
+.dlg .btn:disabled{opacity:.4}

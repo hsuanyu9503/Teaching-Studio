@@ -8,7 +8,7 @@ import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/
 import * as store from '../lib/store.js';
 import { paintRuling, clearThumbCache } from './pagepaint.js';
 import { createSidebar } from './sidebar.js';
-import { confirmDialog, menuDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
+import { confirmDialog, menuDialog, openDialog, promptDialog, toast, hideToast, saveFileDialog } from '../ui/dialog.js';
 import { ICONS } from '../ui/icons.js';
 import * as cloud from '../sync/sync.js';
 import * as auth from '../sync/auth.js';
@@ -73,7 +73,7 @@ const TEMPLATE = `
 <button id="zoom" aria-label="重設縮放">100%</button>
 <button id="b-note" aria-label="這一頁的備註" title="備註">${ICONS.note}<span>備註</span></button>
 <div id="area-bar" hidden></div>
-<div id="link-live" hidden><div class="ll-row"><span></span><button id="link-close">關閉，回到白板</button></div><div class="ll-yt" hidden>
+<div id="link-live" hidden><div class="ll-row"><span></span><button id="link-ipad" hidden>在 iPad 上看</button><button id="link-close">關閉，回到白板</button></div><div class="ll-yt" hidden>
   <button data-y="back" aria-label="倒退 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button><button data-y="play" class="ll-play" aria-label="播放／暫停"></button><button data-y="fwd" aria-label="快轉 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/><text x="12" y="15.5" text-anchor="middle">10</text></svg></button>
   <span class="ll-time">0:00</span><input class="ll-seek" type="range" min="0" max="0" step="1" value="0" aria-label="影片進度" disabled><span class="ll-dur">--:--</span>
   <button data-y="mute" class="ll-mute" aria-label="靜音"></button><input class="ll-vol" type="range" min="0" max="100" step="1" value="100" aria-label="音量">
@@ -1524,17 +1524,49 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     casting: () => !!caster,
     openLink: async (l) => {
       if (!caster) { web.open(l); return; }
-      const v = await menuDialog({ title: l.l, items: [
-        { v: 'pj', label: '在投影端顯示' },
-        l.s ? { v: 'sf', label: '在 iPad 上用 Safari 開啟' } : { v: 'ipad', label: '在 iPad 上開啟（可以直接操作；學生要看請用螢幕鏡像）' },
-      ] });
-      if (v === 'pj') showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
-      if (v === 'ipad') web.open(l);
-      if (v === 'sf') window.open(l.u, '_blank', 'noopener');
+      const kind = l.s ? 'sf' : isVideo(l.u) ? 'yt' : 'app';
+      const v = await linkOpenDialog(l, kind);
+      if (!v) return;
+      if (v.pj) showLink({ id: uid(), u: l.u, l: l.l, w: l.s ? 1 : 0 }); // 設成 Safari 的網址：投影端開新視窗
+      if (v.ipad) {
+        if (l.s) window.open(l.u, '_blank', 'noopener');
+        else web.open(l, { pj: v.pj });
+      }
     },
   });
   // 網頁打不開（空白）時按「以後都用 Safari 開」：記到這個網址上
-  const web = createWebLayer(root, { preferSafari: (l) => { if (l.id) { notes.setMode(l.id, true); toast('這個網址以後都會用 Safari 開啟'); } } });
+  const web = createWebLayer(root, { onPjClose: () => showLink(null), preferSafari: (l) => { if (l.id) { notes.setMode(l.id, true); toast('這個網址以後都會用 Safari 開啟'); } } });
+  // 投影中打開網址：勾「投影端」「iPad」決定在哪裡開。每種網址（一般／YouTube／Safari）記住上次的勾選。
+  const LINK_OPEN_DEF = { app: { pj: 1, ipad: 1 }, yt: { pj: 1, ipad: 0 }, sf: { pj: 1, ipad: 0 } };
+  function linkOpenDialog(l, kind) {
+    let saved = {}; try { saved = JSON.parse(localStorage.getItem('ts-linkopen') || '{}'); } catch {}
+    const st = { ...LINK_OPEN_DEF[kind], ...saved[kind] };
+    const sub = {
+      pj: kind === 'yt' ? '教室螢幕播放，iPad 可以遙控' : kind === 'sf' ? '教室電腦開新視窗' : '教室螢幕顯示',
+      ipad: kind === 'sf' ? '用 Safari 開啟' : '可以直接操作（和投影端不同步）',
+    };
+    const row = (k, t) => `<label class="lo-row"><input type="checkbox" data-k="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><small>${sub[k]}</small></span></label>`;
+    const esc1 = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    return openDialog(`<h2>${esc1(l.l)}</h2><div class="lo">${row('pj', '投影端')}${row('ipad', 'iPad')}</div>
+      <p class="lo-warn" hidden>兩邊都會播放，聲音會重複。</p>
+      <div class="dlg-act"><button class="btn" data-x>取消</button><button class="btn btn-main" data-go>開啟</button></div>`,
+    (w, close) => {
+      const go = w.querySelector('[data-go]');
+      const sync = () => {
+        for (const c of w.querySelectorAll('[data-k]')) st[c.dataset.k] = c.checked ? 1 : 0;
+        go.disabled = !st.pj && !st.ipad;
+        w.querySelector('.lo-warn').hidden = !(kind === 'yt' && st.pj && st.ipad);
+      };
+      w.addEventListener('change', sync); sync();
+      w.querySelector('[data-x]').onclick = () => close(null);
+      go.onclick = () => {
+        saved[kind] = { pj: st.pj, ipad: st.ipad };
+        try { localStorage.setItem('ts-linkopen', JSON.stringify(saved)); } catch {}
+        close({ pj: !!st.pj, ipad: !!st.ipad });
+      };
+      go.focus();
+    });
+  }
   /** 在投影端打開的連結（null = 關閉），iPad 下方顯示「投影端正在顯示…」 */
   let liveLink = null;
   function showLink(l) {
@@ -1550,11 +1582,21 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     ytSt = video ? { t: 0, d: 0, p: 1, m: 0, v: 100, at: performance.now(), known: false } : null;
     ytQN = 0; seeking = false;
     ytRender();
+    if (!l) web.setPj(false);
+    // 回到白板之後，可以再從這裡打開 iPad 上的網頁
+    const ib = $('link-ipad');
+    ib.hidden = !l || video;
+    ib.textContent = l?.w ? '在 iPad 用 Safari 開' : '在 iPad 上看';
     if (l) { bar.querySelector('.ll-row span').textContent = `${l.w ? '投影端開了新視窗' : '投影端正在顯示'}：${l.l}`; toast(l.w ? '已在投影端開新視窗' : '已在投影端打開'); }
     if (video) notes.close(); // 備註面板會蓋住影片控制列
   }
   const isVideo = (u) => /\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(u);
   $('link-close').onclick = () => showLink(null);
+  $('link-ipad').onclick = () => {
+    const l = liveLink; if (!l) return;
+    if (l.w) window.open(l.u, '_blank', 'noopener');
+    else web.open(l, { pj: true });
+  };
   // ---------- YouTube 遙控：指令寫到 link/q，投影端回報狀態到 link/st ----------
   const ytBar = $('link-live').querySelector('.ll-yt');
   const seekEl = ytBar.querySelector('.ll-seek'), volEl = ytBar.querySelector('.ll-vol');
