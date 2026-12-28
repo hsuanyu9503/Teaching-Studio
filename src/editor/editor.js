@@ -2,6 +2,7 @@
 // 書寫輸入（Pointer Events、getCoalescedEvents、getPredictedEvents、雙層 canvas、手勢）
 // 移植自通過手感測試的原型，修改時請以「書寫手感不可退步」為第一原則。
 import { PALETTE, SIZES, mk, toData, geom, paint, paintLive, paintLayer, ptSeg, segSeg, inPoly, TEXT_SIZES, TEXT_BG, TEXT_LH, textPad, textHeight } from '../ink/stroke.js';
+import { hookCut } from '../ink/hook.js';
 import { LASER_COLORS, laserTrail, laserAlive, paintLaser } from '../ink/laser.js';
 import { seeZ, uid, nextZ } from '../lib/ids.js';
 import { renderPdf, cancelRender, freeCanvas, closeAll, MAX_AREA } from '../pdf/pdf.js';
@@ -855,6 +856,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       const [x, y] = toWorld(ev.clientX, ev.clientY); const pr = ev.pressure || .5;
       const l = drawing.pts[drawing.pts.length - 1]; if (l && Math.abs(l[0] - x) < .05 && Math.abs(l[1] - y) < .05) continue;
       drawing.pts.push([+x.toFixed(2), +y.toFixed(2), +pr.toFixed(2)]);
+      drawing.ts.push(ev.timeStamp);
     }
     const pred = (e.getPredictedEvents && e.getPredictedEvents()) || [];
     drawing.pred = pred.slice(0, 2).map((ev) => { const [x, y] = toWorld(ev.clientX, ev.clientY); return [x, y, ev.pressure || .5]; });
@@ -871,7 +873,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
       const w = toWorld(...rel(e));
       if (tool === 'pen' || tool === 'hl') {
         clearSel();
-        const c = cur[tool]; drawing = { pid: e.pointerId, st: { t: tool, c: PALETTE[tool][c.c], s: SIZES[tool][c.s] }, pts: [], pred: [] }; addPts(e);
+        const c = cur[tool]; drawing = { pid: e.pointerId, st: { t: tool, c: PALETTE[tool][c.c], s: SIZES[tool][c.s] }, pts: [], ts: [], pred: [], pen: e.pointerType === 'pen' }; addPts(e);
       } else if (tool === 'eraser') {
         erasing = { pid: e.pointerId, last: w, op: { rm: [], add: [] } }; eraseSeg(w, w);
       } else if (tool === 'mask') {
@@ -994,6 +996,7 @@ export async function openEditor(root, materialId, hooks, opts = {}) {
     }
     if (drawing && e.pointerId === drawing.pid) {
       addPts(e); const d = drawing; drawing = null;
+      if (d.pen && e.type === 'pointerup') d.pts.length = hookCut(d.pts, d.ts, view.k); // 提筆時的小勾
       if (d.pts.length) { const p = []; for (const q of d.pts) p.push(q[0], q[1], q[2]); commit({ rm: [], add: [mk(d.st.t, d.st.c, d.st.s, p)] }); }
       liveDirty = true;
     } else if (erasing && e.pointerId === erasing.pid) { const op = erasing.op; erasing = null; commit(op, true); liveDirty = true; }
